@@ -29,5 +29,7 @@ export * from "./games/guandan/strategy-analysis";
 export * from "./games/guandan/strategy-observation";
 export * from "./games/guandan/table-controller";
 export * from "./games/guandan/table-session";
+export * from "./games/guandan/tactical/parameters";
+export * from "./games/guandan/tactical/tactical-bot";
 export * from "./games/guandan/tribute";
 export * from "./games/guandan/turns";

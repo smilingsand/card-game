@@ -1,0 +1,29 @@
+# 离线脚本
+
+只在开发时运行，不进入游戏。命令都在仓库根目录执行，输出写到 `temp/`（不提交）。
+
+## 新旧机器人对战
+
+```bash
+npm --prefix frontend run guandan:arena                                     # 快速档：26 副牌、52 局，约 1 分钟
+npm --prefix frontend run guandan:arena -- --mode=full                      # 完整档：520 副牌，约 20 分钟
+npm --prefix frontend run guandan:arena -- --a=tactical-v1 --b=normal-vNext --start=1 --deals=100
+```
+
+- 策略名：`tactical-v1`（当前使用）、`normal-vNext`（旧策略，原样保留）。
+- 每副牌打两局、双方互换座位；级牌和首出者轮换；事件格式与正式游戏相同。
+- 置信区间以“一副牌”为单位计算，因为同一副牌的两局并不独立。
+- 旧策略占了绝大部分耗时：两张逢人配时它单次要数秒。`strategy-arena-legal.ts` 是仅供擂台使用的加速枚举，结果与产品枚举逐项一致，由 `strategy-arena.test.ts` 保证。
+
+## 调参
+
+```bash
+npm --prefix frontend run guandan:tune -- --iterations=50 --out=../temp/strategy-tune.json
+```
+
+- 让方向相反的两组参数互相对战，沿胜出方向移动；`--out` 已存在时从其中的参数继续。
+- 结果不会自动生效：确认后手动写入 `packages/guandan-core/src/games/guandan/tactical/parameters.ts`，跑固定牌例，再用没用过的种子段对战验收。
+
+## 切回旧策略
+
+把 `packages/guandan-core/src/games/guandan/table-controller.ts` 中的 `ACTIVE_STRATEGY` 改为 `"normal-vNext"`。
