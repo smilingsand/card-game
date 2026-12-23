@@ -58,6 +58,17 @@ export const TACTICAL_CASES: readonly TacticalCase[] = [
     accept: (action) => action === "single:3",
   },
   {
+    id: "B6",
+    name: "整手牌再好，开局也不先领对小王或级牌",
+    scenario: {
+      level: "8",
+      self: "west",
+      hand: "3s 3h 4s 4h 5h 5s 6s 6h 7h 8c 8c 8h 8s 9c Jc Qc Ac Ah As Ah sj sj",
+      counts: { east: 27, north: 27, south: 27 },
+    },
+    accept: (action) => !isBomb(action) && !/joker|[ :]8( |$)/.test(action),
+  },
+  {
     id: "C1",
     name: "对手快走完时不再攥着级牌和炸弹过牌",
     scenario: {

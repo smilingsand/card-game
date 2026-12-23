@@ -6,10 +6,11 @@
 
 ```bash
 npm --prefix frontend run guandan:arena                                     # 快速档：26 副牌、52 局，约 1 分钟
-npm --prefix frontend run guandan:arena -- --mode=full                      # 完整档：520 副牌，约 20 分钟
+npm --prefix frontend run guandan:arena -- --mode=full                      # 完整档：208 副牌，约 10 分钟
 npm --prefix frontend run guandan:arena -- --a=tactical-v1 --b=normal-vNext --start=1 --deals=100
 ```
 
+- 比较两组参数：`--a-parameters=文件 --b-parameters=文件`，文件是调参的输出，路径相对 `frontend/`。
 - 策略名：`tactical-v1`（当前使用）、`normal-vNext`（旧策略，原样保留）。
 - 每副牌打两局、双方互换座位；级牌和首出者轮换；事件格式与正式游戏相同。
 - 置信区间以“一副牌”为单位计算，因为同一副牌的两局并不独立。

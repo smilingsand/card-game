@@ -13,7 +13,7 @@ import {
   type HandModel,
 } from "./hand-model";
 import { HandPlanner, type GroupCosts } from "./hand-planner";
-import type { Play, PublicMemory } from "./public-memory";
+import { isBombType, type Play, type PublicMemory } from "./public-memory";
 import type { TacticalParameters } from "./parameters";
 
 /** 出牌顺序：东 → 北 → 西 → 南。 */
@@ -22,6 +22,9 @@ const TURN_ORDER: readonly Seat[] = ["east", "north", "west", "south"];
 /** 已确认“这手没人压得住、之后每手也都收得回来”时的加分，压过其他一切考虑。 */
 const SURE_WIN = 20;
 const CERTAIN = 0.9999;
+/** 收尾理牌：每多一手的固定代价，以及把握的下限（避免对数发散）。 */
+const PER_GROUP_RISK = 0.02;
+const LEAST_HOLD = 0.02;
 
 export interface Table {
   readonly self: Seat;
@@ -32,7 +35,10 @@ export interface Table {
 }
 
 export class TacticalEvaluator {
-  readonly planner: HandPlanner;
+  /** 平时理牌：总代价最低。 */
+  private readonly planner: HandPlanner;
+  /** 收尾理牌：每一手都收得回来的把握最大，其次手数最少。 */
+  private readonly finisher: HandPlanner;
   /** 依出牌顺序排在自己之后的三家：下家、对家、上家。 */
   private readonly next: Seat;
   private readonly mate: Seat;
@@ -49,7 +55,26 @@ export class TacticalEvaluator {
     this.next = TURN_ORDER[(seat + 1) % 4];
     this.mate = TURN_ORDER[(seat + 2) % 4];
     this.previous = TURN_ORDER[(seat + 3) % 4];
-    this.planner = new HandPlanner(levelIndex, this.groupCosts(levelIndex));
+    const p = parameters;
+    this.planner = new HandPlanner(
+      levelIndex,
+      this.groupCosts(
+        levelIndex,
+        (play, base, relief) =>
+          base -
+          p.controlValue * this.control(play) -
+          relief * (play.strength / 17),
+      ),
+    );
+    const secure = (play: Play) =>
+      PER_GROUP_RISK - Math.log(Math.max(LEAST_HOLD, this.control(play)));
+    this.finisher = new HandPlanner(levelIndex, {
+      ...this.groupCosts(levelIndex, secure),
+      attachedPair: new Float64Array(RANK_COUNT),
+      straightFlush: new Float64Array(15).fill(PER_GROUP_RISK),
+      fourJokers: PER_GROUP_RISK,
+      bomb: () => PER_GROUP_RISK,
+    });
     const closest = Math.max(
       ...[this.next, this.previous]
         .filter((foe) => table.remaining[foe] > 0)
@@ -81,12 +106,11 @@ export class TacticalEvaluator {
     return (cost < 0 ? cost * p.surplus : cost) * this.costWeight;
   }
 
-  private groupCosts(levelIndex: number): GroupCosts {
+  private groupCosts(
+    levelIndex: number,
+    cost: (play: Play, base: number, relief: number) => number,
+  ): GroupCosts {
     const p = this.parameters;
-    const cost = (base: number, relief: number, play: Play) =>
-      base -
-      p.controlValue * this.control(play) -
-      relief * (play.strength / 17);
     const byRank = (
       type: "single" | "pair" | "triple",
       size: number,
@@ -95,15 +119,15 @@ export class TacticalEvaluator {
       length: number,
     ) =>
       Float64Array.from({ length }, (_, rank) =>
-        cost(base, relief, {
-          type,
-          size,
-          strength: strengthOf(rank, levelIndex),
-        }),
+        cost(
+          { type, size, strength: strengthOf(rank, levelIndex) },
+          base,
+          relief,
+        ),
       );
     const byHigh = (type: Play["type"], size: number, base: number) =>
       Float64Array.from({ length: 15 }, (_, strength) =>
-        strength < 2 ? base : cost(base, p.runRelief, { type, size, strength }),
+        strength < 2 ? base : cost({ type, size, strength }, base, p.runRelief),
       );
     return {
       single: byRank("single", 1, p.singleBase, p.rankRelief, RANK_COUNT),
@@ -153,16 +177,19 @@ export class TacticalEvaluator {
     return (
       p.selfLead +
       p.selfNear * this.nearness(after.size) +
-      p.selfFinish * this.finishRoute(after)
+      p.selfFinish * this.finishRoute(after).route
     );
   }
 
-  /** 持有牌权时一路走完的机会：除最后一手外，每手都要收得回来。 */
-  private finishRoute(after: HandModel): number {
-    if (after.size > 14) return 0;
+  /**
+   * 持有牌权时一路走完的机会。route：除最后一手外每手都收得回来；
+   * last：最后一手也没人压得住，走完后由队友接风。
+   */
+  private finishRoute(after: HandModel): { route: number; last: number } {
+    if (after.size > 14) return { route: 0, last: 0 };
     let others = 1;
     let weakest = 1;
-    for (const group of this.planner.plan(after)) {
+    for (const group of this.finisher.plan(after)) {
       const hold =
         (1 - this.foeCanBeat(this.next, group, after.size)) *
         (1 - this.foeCanBeat(this.previous, group, after.size));
@@ -170,7 +197,7 @@ export class TacticalEvaluator {
       others *= Math.max(weakest, hold);
       weakest = Math.min(weakest, hold);
     }
-    return others;
+    return { route: others, last: weakest };
   }
 
   /** 对手有牌可压的概率；与 foeBeats 不同，不打“愿不愿意压”的折扣。 */
@@ -180,15 +207,30 @@ export class TacticalEvaluator {
     return normal + (1 - normal) * this.bombRisk(seat, play, cardsAfter);
   }
 
-  /** 这手和之后的每一手都确定压不住：必胜路线。 */
+  /**
+   * 这手和之后的每一手都确定压不住，自己必能走完。
+   * 已有对手先走完时，目标变成和队友一起避免垫底：最后一手要能让队友接风，
+   * 或者剩下的对手只差一手，必须先保证自己走掉。
+   */
   private isSureWin(play: Play, after: HandModel): boolean {
-    const safe = [this.next, this.previous].every(
-      (seat) =>
-        this.table.remaining[seat] === 0 ||
-        (this.memory.beats(seat, play) === 0 &&
-          this.memory.bombs(seat, play) === 0),
+    const foes = [this.next, this.previous].filter(
+      (seat) => this.table.remaining[seat] > 0,
     );
-    return safe && this.finishRoute(after) >= CERTAIN;
+    if (
+      foes.some(
+        (seat) =>
+          this.memory.beats(seat, play) > 0 ||
+          this.memory.bombs(seat, play) > 0,
+      )
+    )
+      return false;
+    const { route, last } = this.finishRoute(after);
+    return (
+      route >= CERTAIN &&
+      (foes.length === 2 ||
+        last >= CERTAIN ||
+        foes.some((seat) => this.table.remaining[seat] <= 2))
+    );
   }
 
   private bombRisk(seat: Seat, play: Play, cardsAfter: number): number {
@@ -212,14 +254,8 @@ export class TacticalEvaluator {
   /** 出完这手牌、剩余手牌为 after 时的得分。 */
   scorePlay(play: Play, after: HandModel): number {
     const p = this.parameters;
-    const { remaining, current, holder } = this.table;
+    const { remaining } = this.table;
     const left = after.size;
-    // 抢下队友本来能站住的牌，等于白费他的一手好牌。
-    const wasted =
-      current && holder === this.mate
-        ? p.mateYield *
-          (1 - this.foeBeats(this.next, current, remaining[this.mate]))
-        : 0;
     const byNext = this.foeBeats(this.next, play, left);
     const byPrevious = this.foeBeats(this.previous, play, left);
     let mateTakes = 0;
@@ -232,12 +268,28 @@ export class TacticalEvaluator {
     return (
       (this.isSureWin(play, after) ? SURE_WIN : 0) -
       this.burden(after) -
-      wasted +
+      this.waste(play, after) +
       mine * this.selfValue(after) +
       open * mateTakes * this.mateValue(remaining[this.mate] - play.size) -
       byNext * this.lossTo(this.next, play) -
       open * (1 - mateTakes) * byPrevious * this.lossTo(this.previous, play)
     );
+  }
+
+  /** 大牌用在不需要它的地方。 */
+  private waste(play: Play, after: HandModel): number {
+    const p = this.parameters;
+    const { remaining, current, holder } = this.table;
+    // 抢下队友本来能站住的牌，等于白费他的一手好牌。
+    if (current)
+      return holder === this.mate
+        ? p.mateYield *
+            (1 - this.foeBeats(this.next, current, remaining[this.mate]))
+        : 0;
+    // 领牌时本来就有牌权；除非能接着走完，否则大单张、大对子和炸弹应留着收牌权。
+    if (play.size > 3 && !isBombType(play.type)) return 0;
+    const strong = isBombType(play.type) ? 1 : this.control(play);
+    return p.leadWaste * strong * (1 - this.finishRoute(after).route);
   }
 
   /** 对手压住后走完是定局；否则牌权仍可争夺，损失打折。 */

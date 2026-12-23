@@ -14,6 +14,7 @@ import { projectPublicActions } from "./public-action-projection";
 import { getLegalActions } from "./legal-actions";
 import { recognizePatterns, type PatternInterpretation } from "./patterns";
 import { getCompleteLegalCandidates } from "./rule-complete-legal-actions";
+import { chooseTacticalBotAction } from "./tactical/tactical-bot";
 import {
   applyAction,
   validateAction,
@@ -24,8 +25,10 @@ import {
 
 const SEATS: readonly Seat[] = ["east", "south", "west", "north"];
 const INITIAL_LEVEL_RANK = "2" as const;
-/** 当前产品唯一的机器人策略。 */
+/** 对外协议和界面沿用的策略名称；实际出牌策略见 ACTIVE_STRATEGY。 */
 export type TableStrategyProfile = "normal-vNext";
+/** 机器人和提示实际使用的出牌策略；改成 "normal-vNext" 即可整体切回旧策略。 */
+const ACTIVE_STRATEGY = "tactical-v1" as "tactical-v1" | "normal-vNext";
 
 export interface NormalVNextPreviewDiagnostic {
   readonly action: TurnAction;
@@ -199,9 +202,31 @@ export function inspectTableNormalVNext(
   };
 }
 
+/** tactical-v1 自行生成候选，因此不必先做耗时的全量合法动作枚举。 */
+function chooseTacticalDecision(game: TableGame) {
+  try {
+    const decision = chooseTacticalBotAction({
+      ...createTableBotView(game, []),
+      highest: game.state.highest,
+    });
+    return decision && validateAction(game.state, decision.action).ok
+      ? { ...decision, reasons: ["tactical-v1"] as readonly string[] }
+      : undefined;
+  } catch {
+    // 策略出错不应卡住牌局；离线对战直接调用策略，错误会在那里暴露。
+    return undefined;
+  }
+}
+
+/** 新策略给不出合法动作时退回旧策略，保证牌局不中断。 */
 export function chooseTableStrategicDecision(game: TableGame) {
-  return chooseNormalVNextBotAction(
-    createTableBotView(game, getLegalBotActions(game)),
+  return (
+    (ACTIVE_STRATEGY === "tactical-v1"
+      ? chooseTacticalDecision(game)
+      : undefined) ??
+    chooseNormalVNextBotAction(
+      createTableBotView(game, getLegalBotActions(game)),
+    )
   );
 }
 

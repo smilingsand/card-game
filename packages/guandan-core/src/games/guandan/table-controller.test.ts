@@ -328,16 +328,21 @@ test("提示与机器人共用策略，首轮有普通牌时不领出炸弹", ()
     card("south-jb", "J", "hearts"),
     card("south-jc", "J", "clubs"),
     card("south-jd", "J", "diamonds"),
-    card("south-a", "A"),
+    card("south-3", "3"),
+    card("south-5", "5", "hearts"),
+    card("south-9", "9", "clubs"),
   ];
+  // 别家牌还多；若只剩三张，先炸再走最后一手反而是必胜打法。
+  const others = (seat: string) =>
+    Array.from({ length: 20 }, (_, index) => `${seat}-${index}`);
   const game: TableGame = {
     cardsById: new Map(southCards.map((item) => [item.id, item])),
     state: {
       hands: {
-        east: ["east-1", "east-2", "east-3"],
+        east: others("east"),
         south: southCards.map((item) => item.id),
-        west: ["west-1", "west-2", "west-3"],
-        north: ["north-1", "north-2", "north-3"],
+        west: others("west"),
+        north: others("north"),
       },
       current: "south",
       leader: "south",
@@ -351,7 +356,6 @@ test("提示与机器人共用策略，首轮有普通牌时不领出炸弹", ()
   expect(chooseTableHintAction(game)).toMatchObject({
     type: "play",
     actor: "south",
-    cardIds: ["south-a"],
     interpretation: { type: "single" },
   });
 });
@@ -527,7 +531,7 @@ test("normal strategy uses a matching three-with-pair instead of an unnecessary 
   });
 });
 
-test("normal-vNext blocks the next seat with the smallest sufficient joker and retains the big joker", () => {
+test("下家走完后先用没人能压的大王收回牌权，再一手出完对小王", () => {
   const eastAce = card("east-a", "A");
   const bigJoker = card("north-big", "big-joker", "joker");
   const smallJokerOne = card("north-small-1", "small-joker", "joker");
@@ -562,12 +566,12 @@ test("normal-vNext blocks the next seat with the smallest sufficient joker and r
   ).toMatchObject({
     type: "play",
     actor: "north",
-    cardIds: [smallJokerOne.id],
-    interpretation: { type: "single", comparisonKey: [16] },
+    cardIds: [bigJoker.id],
+    interpretation: { type: "single", comparisonKey: [17] },
   });
 });
 
-test("normal-vNext blocks the next seat with the smallest sufficient joker while retaining the big joker", () => {
+test("下家走完后先用大王收回牌权，再走顺子和小王，不给另一张大王机会", () => {
   const eastNine = card("east-9", "9");
   const northStraight = [
     card("north-10", "10"),
@@ -608,7 +612,7 @@ test("normal-vNext blocks the next seat with the smallest sufficient joker while
   ).toMatchObject({
     type: "play",
     actor: "north",
-    cardIds: [smallJoker.id],
-    interpretation: { type: "single", comparisonKey: [16] },
+    cardIds: [bigJoker.id],
+    interpretation: { type: "single", comparisonKey: [17] },
   });
 });

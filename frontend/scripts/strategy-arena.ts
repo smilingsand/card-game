@@ -4,8 +4,9 @@
  *   npm --prefix frontend run guandan:arena -- --mode=full       完整档
  *   npm --prefix frontend run guandan:arena -- --a=... --b=... --start=1 --deals=200
  */
-import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import { DEFAULT_PARAMETERS, type TacticalParameters } from "@card-game/guandan-core";
 import {
   mergeSideStats,
   percentile,
@@ -20,15 +21,29 @@ import {
   readOptions,
   splitSeeds
 } from "./strategy-arena-pool";
+import type { Contestant } from "./strategy-arena-worker";
 import { arenaStrategy } from "./strategy-arena-strategies";
 
 const options = readOptions(process.argv.slice(2));
 const mode = options.text("mode", "quick");
 if (mode !== "quick" && mode !== "full") throw new Error("--mode 只能是 quick 或 full");
-const nameA = arenaStrategy(options.text("a", "tactical-v1")).name;
-const nameB = arenaStrategy(options.text("b", "normal-vNext")).name;
-const start = options.integer("start", mode === "full" ? 100_000 : 1, 0);
-const deals = options.integer("deals", mode === "full" ? 520 : 26, 1);
+/** `--a=策略名`；加 `--a-parameters=文件` 时用调参输出的参数运行新策略。 */
+const contestant = (side: "a" | "b", fallback: string): Contestant => {
+  const file = options.text(`${side}-parameters`, "");
+  if (!file) return { name: arenaStrategy(options.text(side, fallback)).name };
+  const tuned = JSON.parse(readFileSync(resolve(file), "utf8")) as {
+    parameters: Partial<TacticalParameters>;
+  };
+  return {
+    name: `tactical-${basename(file, ".json")}`,
+    parameters: { ...DEFAULT_PARAMETERS, ...tuned.parameters }
+  };
+};
+const a = contestant("a", "tactical-v1");
+const b = contestant("b", "normal-vNext");
+const [nameA, nameB] = [a.name, b.name];
+const start = options.integer("start", mode === "full" ? 7_000_000 : 1, 0);
+const deals = options.integer("deals", mode === "full" ? 208 : 26, 1);
 const jobs = Math.min(deals, options.integer("jobs", DEFAULT_JOBS, 1));
 const outputDir = resolve(options.text("out", DEFAULT_OUTPUT));
 
@@ -36,8 +51,8 @@ const started = Date.now();
 const pool = await openArenaPool(jobs, outputDir);
 const batches = await pool.run(
   splitSeeds(start, deals, 1).map((seeds) => ({
-    a: { name: nameA },
-    b: { name: nameB },
+    a,
+    b,
     seeds
   }))
 );
