@@ -616,3 +616,67 @@ test("下家走完后先用大王收回牌权，再走顺子和小王，不给�
     interpretation: { type: "single", comparisonKey: [17] },
   });
 });
+
+/** 南家手里只有这些牌，可指定正在压着的单张。 */
+function wildcardGame(cards: readonly Card[], tableCard?: Card): TableGame {
+  const lead = tableCard && {
+    type: "single" as const,
+    cardIds: [tableCard.id],
+    wildcardAs: {},
+    comparisonKey: [7],
+  };
+  return {
+    cardsById: new Map(cards.map((item) => [item.id, item])),
+    levelRank: "A",
+    publicEvents: [],
+    state: {
+      hands: {
+        south: cards.map((item) => item.id),
+        east: ["e"],
+        north: ["n"],
+        west: ["w"],
+      },
+      current: "south",
+      leader: lead ? "west" : "south",
+      passes: 0,
+      finished: [],
+      ...(lead ? { highest: lead, highestSeat: "west" as const } : {}),
+    },
+  };
+}
+const wild = card("wild", "A", "hearts");
+
+test.each([
+  ["跟单张 7", card("seven", "7", "hearts")],
+  ["领牌", undefined],
+])("红桃级牌单出时就是级牌本身，不配成别的点数：%s", (_name, tableCard) => {
+  const [first] = getSelectedPlayActions(
+    wildcardGame([wild, card("two", "2")], tableCard),
+    [wild.id],
+  );
+  expect(first).toMatchObject({
+    interpretation: {
+      type: "single",
+      comparisonKey: [15],
+      wildcardAs: { wild: { rank: "A", suit: "hearts" } },
+    },
+  });
+});
+
+test.each([
+  ["三带二取大的三张", ["9", "9", "8", "8"], "three-with-pair", 9],
+  ["顺子往大的一头接", ["5", "6", "7", "8"], "straight", 9],
+] as const)("同一组牌有多种配法时取最大的：%s", (_name, ranks, type, high) => {
+  const suits = ["spades", "diamonds", "clubs", "spades"] as const;
+  const fixed = ranks.map((rank, index) =>
+    card(`${rank}-${index}`, rank, suits[index]),
+  );
+  const cards = [...fixed, wild];
+  const [first] = getSelectedPlayActions(
+    wildcardGame([...cards, card("two", "2")]),
+    cards.map((item) => item.id),
+  );
+  expect(first).toMatchObject({
+    interpretation: { type, comparisonKey: [high] },
+  });
+});

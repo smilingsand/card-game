@@ -69,6 +69,17 @@ export const TACTICAL_CASES: readonly TacticalCase[] = [
     accept: (action) => !isBomb(action) && !/joker|[ :]8( |$)/.test(action),
   },
   {
+    id: "B7",
+    name: "手牌弱又还多时，不先领掉手里最大的 QQQKKK（用户试玩反馈）",
+    scenario: {
+      level: "3",
+      self: "east",
+      hand: "Kd Kh Kh Qh Qh Qs Jd 10s 10h 9s 9h 9d 9c 8d 8c 7s 7h 6s 6d 6c 5c 4s 4c 4c 2h 2h 2c",
+      counts: { south: 27, north: 27, west: 27 },
+    },
+    accept: (action) => !isBomb(action) && !/[QK]/.test(action),
+  },
+  {
     id: "C1",
     name: "对手快走完时不再攥着级牌和炸弹过牌",
     scenario: {

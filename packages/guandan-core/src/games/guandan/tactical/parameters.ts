@@ -41,6 +41,8 @@ export interface TacticalParameters {
   readonly mateYield: number;
   /** 领牌时打出大单张、大对子或炸弹，却还不能接着走完的代价。 */
   readonly leadWaste: number;
+  /** 手牌还多时，领牌就用掉含高点数牌的顺子、连对、钢板的代价。 */
+  readonly runWaste: number;
   /** 对手拿到牌权的损失，同上。 */
   readonly foeLead: number;
   readonly foeNear: number;
@@ -86,6 +88,7 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   mateFinish: 7.68,
   mateYield: 0.612,
   leadWaste: 0.8,
+  runWaste: 0.35,
   foeLead: 0.492,
   foeNear: 3.23,
   foeFinish: 3.69,

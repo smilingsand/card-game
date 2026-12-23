@@ -10,6 +10,7 @@ import { chooseNormalVNextBotAction } from "./normal-vnext-bot";
 import { describeNormalVNextAction } from "./normal-vnext-bot";
 import { diagnoseNormalVNextAction } from "./normal-vnext-metrics";
 import { createBotView } from "./bot-view";
+import { compareInterpretations } from "./comparison";
 import { projectPublicActions } from "./public-action-projection";
 import { getLegalActions } from "./legal-actions";
 import { recognizePatterns, type PatternInterpretation } from "./patterns";
@@ -97,7 +98,31 @@ export function getLegalBotActions(game: TableGame): readonly TurnAction[] {
 /** @deprecated P1-15E 起机器人会枚举可跟的非单张牌型；保留旧导出供调用方平滑迁移。 */
 export const getLegalSingleActions = getLegalBotActions;
 
-/** 牌型识别和跟牌合法性均委托规则引擎；UI 仅传递所选实体牌 ID。 */
+/**
+ * 同一组牌有多种逢人配解释时，最大的排最前：打出的是同一组牌，配得越大越有利。
+ * 大小相同则优先让逢人配当它自己；互相不能比较的牌型保持规则层给出的顺序。
+ */
+function strongestFirst(
+  interpretations: readonly PatternInterpretation[],
+  cardsById: ReadonlyMap<string, Card>,
+): readonly PatternInterpretation[] {
+  const asItself = (item: PatternInterpretation) =>
+    Object.entries(item.wildcardAs).filter(([cardId, as]) => {
+      const card = cardsById.get(cardId);
+      return card?.rank === as.rank && card.suit === as.suit;
+    }).length;
+  const typeOrder = [...new Set(interpretations.map((item) => item.type))];
+  return [...interpretations].sort((left, right) => {
+    const comparison = compareInterpretations(left, right);
+    if (!comparison.ok)
+      return typeOrder.indexOf(left.type) - typeOrder.indexOf(right.type);
+    if (comparison.result !== "equal")
+      return comparison.result === "greater" ? -1 : 1;
+    return asItself(right) - asItself(left);
+  });
+}
+
+/** 牌型识别和跟牌合法性均委托规则引擎；UI 仅传递所选实体牌 ID，并采用第一个结果。 */
 export function getSelectedPlayActions(
   game: TableGame,
   selectedCardIds: readonly string[],
@@ -114,12 +139,14 @@ export function getSelectedPlayActions(
   if (!recognition.ok) return [];
   return getLegalActions(
     game.state,
-    recognition.interpretations.map((interpretation) => ({
-      type: "play" as const,
-      actor: game.state.current,
-      cardIds: selectedCardIds,
-      interpretation,
-    })),
+    strongestFirst(recognition.interpretations, game.cardsById).map(
+      (interpretation) => ({
+        type: "play" as const,
+        actor: game.state.current,
+        cardIds: selectedCardIds,
+        interpretation,
+      }),
+    ),
   );
 }
 

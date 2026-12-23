@@ -287,9 +287,14 @@ export class TacticalEvaluator {
             (1 - this.foeBeats(this.next, current, remaining[this.mate]))
         : 0;
     // 领牌时本来就有牌权；除非能接着走完，否则大单张、大对子和炸弹应留着收牌权。
-    if (play.size > 3 && !isBombType(play.type)) return 0;
-    const strong = isBombType(play.type) ? 1 : this.control(play);
-    return p.leadWaste * strong * (1 - this.finishRoute(after).route);
+    const early = 1 - this.finishRoute(after).route;
+    if (isBombType(play.type)) return p.leadWaste * early;
+    if (play.size <= 3) return p.leadWaste * this.control(play) * early;
+    if (play.type === "three-with-pair") return 0;
+    // 顺子、连对、钢板：手牌还多时，Q、K、A 应留着拆开收牌权；牌少了就尽快走掉。
+    const highCards = Math.min(1, Math.max(0, (play.strength - 9) / 4));
+    const manyLeft = Math.min(1, Math.max(0, (after.size - 10) / 5));
+    return p.runWaste * highCards * manyLeft * early;
   }
 
   /** 对手压住后走完是定局；否则牌权仍可争夺，损失打折。 */
