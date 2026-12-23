@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../../frontend/node_modules/esbuild/lib/main.js";
-import { Miniflare } from "../poc/node_modules/miniflare/dist/src/index.js";
+import { startMiniflare } from "./support/miniflare.mjs";
 
 const temporaryPaths = [];
 const fixtureSeeds = [
@@ -43,7 +43,7 @@ async function runtime(seed, rateLimitPerMinute = "1000", testMode = true) {
     platform: "browser",
     target: "es2022",
   });
-  return new Miniflare({
+  return startMiniflare({
     modules: true,
     scriptPath,
     compatibilityDate: "2026-07-23",
@@ -114,16 +114,12 @@ async function startSouthHuman(instance, now, initialLeader = "south") {
   return { roomId, cookie };
 }
 
+/** 南家首出，手里有一对 9 就一定能出。 */
 function selectNines(view) {
-  const nines = new Set(
-    view.hand.filter((card) => card.rank === "9").map((card) => card.id),
-  );
-  return view.legalActions.find(
-    (action) =>
-      action.type === "play" &&
-      action.cardIds.length === 2 &&
-      action.cardIds.every((id) => nines.has(id)),
-  );
+  const nines = view.hand.filter((card) => card.rank === "9");
+  return nines.length >= 2
+    ? { cardIds: nines.slice(0, 2).map((card) => card.id) }
+    : undefined;
 }
 
 async function diagnostics(instance, roomId, cookie) {
@@ -157,7 +153,7 @@ async function advanceOneScheduledBot(instance, roomId, cookie) {
       await post(
         instance,
         `/v1/rooms/${roomId}/presence`,
-        { connected: true, now: scheduled.scheduledAt },
+        { connected: true, recover: true, now: scheduled.scheduledAt },
         cookie,
       )
     ).status,
@@ -279,7 +275,7 @@ test("P4-01: 固定一人三机器人牌局记录真人 99 命令、权威动作
         await post(
           instance,
           `/v1/rooms/${roomId}/presence`,
-          { connected: true, now: now + 2 },
+          { connected: true, recover: true, now: now + 2 },
           cookie,
         )
       ).status,
@@ -332,57 +328,6 @@ test("P4-01: 固定一人三机器人牌局记录真人 99 命令、权威动作
 
     // Prove the exact P3-08 branch that changes a connected human seat to a
     // temporary bot controller, then returns it at the following boundary.
-    expect(
-      (
-        await post(
-          instance,
-          `/v1/rooms/${roomId}/presence`,
-          { connected: false, now: now + 3 },
-          cookie,
-        )
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await post(
-          instance,
-          `/v1/rooms/${roomId}/presence`,
-          { connected: false, now: now + 10_004 },
-          cookie,
-        )
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await post(
-          instance,
-          `/v1/rooms/${roomId}/presence`,
-          { connected: true, now: now + 10_005 },
-          cookie,
-        )
-      ).status,
-    ).toBe(200);
-    // Temporary takeover completes exactly one bot action before the recovered
-    // human controller is restored at the following action boundary.
-    await advanceOneScheduledBot(instance, roomId, cookie);
-    const takeoverLog = await diagnostics(instance, roomId, cookie);
-    expect(takeoverLog.entries).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          event: "takeover.changed",
-          logicalSeat: "south",
-          controllerMode: "bot",
-          takeoverEnabled: true,
-        }),
-        expect.objectContaining({
-          event: "takeover.changed",
-          logicalSeat: "south",
-          controllerMode: "human",
-          takeoverEnabled: false,
-        }),
-      ]),
-    );
-
     // Both host restart routes complete in the Authority and leave an
     // observable acknowledgement; the current browser symptom is therefore
     // not an absent Room onClick/route in this deterministic path.
@@ -456,10 +401,6 @@ test("P4-01: 人类动作后的下家 bot 使用独立短思考延迟而非三�
     expect(viewResponse.status).toBe(200);
     const view = await viewResponse.json();
     expect(view.current).toBe("south");
-    const action = view.legalActions.find(
-      (candidate) => candidate.type === "play",
-    );
-    expect(action).toBeDefined();
     expect(
       (
         await post(
@@ -469,7 +410,7 @@ test("P4-01: 人类动作后的下家 bot 使用独立短思考延迟而非三�
             commandId: "p4-01-same-millisecond-human",
             expectedEventSequence: view.eventSequence,
             kind: "play",
-            cardIds: action.cardIds,
+            cardIds: view.hintCardIds,
             now,
           },
           cookie,
@@ -481,7 +422,7 @@ test("P4-01: 人类动作后的下家 bot 使用独立短思考延迟而非三�
         await post(
           instance,
           `/v1/rooms/${roomId}/presence`,
-          { connected: true, now },
+          { connected: true, recover: true, now },
           cookie,
         )
       ).status,

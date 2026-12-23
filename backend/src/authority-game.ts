@@ -1,20 +1,23 @@
 import {
   applyTableSessionAction,
+  automatedTributeChoice,
   createTableSession,
   chooseTableBotAction,
   chooseTableHintAction,
   formatCard,
   formatInterpretation,
-  getLegalBotActions,
   getReturnChoices,
   getTributeChoices,
   getSelectedPlayActions,
   latestCompletedTrickActions,
   latestRecentActionsBySeat,
   parseSecureSeed,
+  pendingTributeSeats,
+  matchWinner,
   prepareNextTableSessionWithSecureSeed,
   restartCurrentTableSession,
   submitReturn,
+  submitTableAction,
   submitTribute,
   type Seat,
   type TableSession,
@@ -66,18 +69,28 @@ type StoredEvent =
       readonly cardId: string;
       /** Legacy records predate selectable human seats and always mean south. */
       readonly seat?: Seat;
+      /** 提交当时全部真人座位；旧记录没有，按只有 `seat` 一位真人重放。 */
+      readonly humanSeats?: readonly Seat[];
     }
   | {
       readonly kind: "next-round";
       readonly encryptedSeed: string;
+      /** 旧记录只记一位真人；新记录一律写 `humanSeats`。 */
       readonly humanSeat?: Seat;
+      readonly humanSeats?: readonly Seat[];
     }
   | {
       readonly kind: "restart-current-round";
       readonly encryptedSeed: string;
+      /** 旧记录只记一位真人；新记录一律写 `humanSeats`。 */
       readonly humanSeat?: Seat;
+      readonly humanSeats?: readonly Seat[];
     }
-  | { readonly kind: "test-complete-fixture" };
+  | {
+      readonly kind: "test-complete-fixture";
+      readonly finish?: readonly Seat[];
+      readonly levels?: TableSession["match"]["levels"];
+    };
 
 function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
@@ -153,11 +166,15 @@ async function decryptSeed(value: string, env: AuthorityEnv): Promise<string> {
   return new TextDecoder().decode(plain);
 }
 
+/**
+ * 某个座位能看到的牌桌。`gameId` 只在发给玩家时传入；存档快照不传，
+ * 以保持已存快照的既有格式。`withHint` 为本人附上出牌建议。
+ */
 function view(
   session: TableSession,
   seat: Seat,
-  includeLegalActions = false,
   gameId?: string,
+  withHint = false,
 ) {
   const downstream: Record<Seat, Seat> = {
     south: "east",
@@ -216,9 +233,13 @@ function view(
     (session.match.previousFinish?.[0] ?? session.match.leader) === "north"
       ? "northSouth"
       : "eastWest";
+  // 只公布已经交出的牌；还没交时，不能让别人先看到他会交哪张。
+  const submittedObligations = session.match.tributePlan.obligations.filter(
+    (obligation) => session.match.submittedTributes.includes(obligation.cardId),
+  );
   const tributeSummary = session.match.tributePlan.antiTribute
     ? ["抗贡"]
-    : session.match.tributePlan.obligations.map((obligation) => {
+    : submittedObligations.map((obligation) => {
         const tributeCard = session.game.cardsById.get(obligation.cardId);
         const returned = session.match.submittedReturns.find(
           (item) => item.from === obligation.to && item.to === obligation.from,
@@ -240,13 +261,16 @@ function view(
             : ""
         }`;
       });
-  const tributeHint = session.match.previousFinish
-    ? session.match.tributePlan.antiTribute
-      ? "本局抗贡，无需进贡"
-      : session.match.tributePhase === "ready"
-        ? "下一局已准备完成"
-        : "正在准备进贡"
-    : "首局由南家先出";
+  const winner = matchWinner(session);
+  const tributeHint = winner
+    ? "整场比赛结束。"
+    : session.match.previousFinish
+      ? session.match.tributePlan.antiTribute
+        ? "本局抗贡，无需进贡"
+        : session.match.tributePhase === "ready"
+          ? "下一局已准备完成"
+          : "正在准备进贡"
+      : "首局由南家先出";
   const tributeChoices =
     session.match.tributePhase === "awaiting-tribute"
       ? getTributeChoices(session, seat)
@@ -263,11 +287,14 @@ function view(
           cardIds: tributeChoices,
         }
       : undefined;
+  const tributeWaitingSeats = gameId ? pendingTributeSeats(session) : [];
+  const canAct =
+    !session.game.state.completed &&
+    tributeWaitingSeats.length === 0 &&
+    session.game.state.current === seat;
   // 提示与机器人用同一策略，且只依据本人可见的信息；只发给轮到出牌的本人。
   const hint =
-    includeLegalActions && !tributeAction && session.game.state.current === seat
-      ? chooseTableHintAction(session.game)
-      : undefined;
+    withHint && canAct ? chooseTableHintAction(session.game) : undefined;
   return {
     ...(gameId ? { gameId } : {}),
     seat,
@@ -285,6 +312,7 @@ function view(
       previousFinish: session.match.previousFinish,
       tributeSummary,
       tributeHint,
+      ...(winner ? { winner } : {}),
     },
     ...(tributeAction ? { tributeAction } : {}),
     leader: session.game.state.leader,
@@ -301,13 +329,16 @@ function view(
     // The current winning play is public table state.  Send its card faces so
     // clients never have to infer them from a private hand projection.
     ...(highestPlay ? { highestPlay } : {}),
-    // Legal actions are a personal projection.  Never compute them for another
-    // seat: doing so would disclose card IDs and playable combinations from that
-    // seat's private hand.
-    legalActions:
-      includeLegalActions && session.game.state.current === seat
-        ? getLegalBotActions(session.game)
-        : [],
+    // 不下发全部合法出牌：有逢人配时枚举要数秒、数据可达数 MB，而出牌是否合法
+    // 本来就由服务端判定。界面只需要知道能不能过牌。
+    ...(gameId
+      ? {
+          canPass:
+            canAct &&
+            submitTableAction(session.game, { type: "pass", actor: seat }).ok,
+          ...(tributeWaitingSeats.length > 0 ? { tributeWaitingSeats } : {}),
+        }
+      : { legalActions: [] }),
     ...(hint ? { hintCardIds: hint.type === "play" ? hint.cardIds : [] } : {}),
     positions: {
       bottom: seat,
@@ -327,20 +358,32 @@ function isSeat(value: unknown): value is Seat {
   );
 }
 
-function completedFixture(session: TableSession): TableSession {
-  const finish = ["south", "north", "east", "west"] as const;
+function completedFixture(
+  session: TableSession,
+  finish: readonly Seat[] = ["south", "north", "east", "west"],
+  levels: TableSession["match"]["levels"] = session.match.levels,
+): TableSession {
   return {
     ...session,
     game: {
       ...session.game,
       state: { ...session.game.state, completed: true, finished: finish },
     },
-    match: { ...session.match, currentFinish: finish },
+    match: { ...session.match, levels, currentFinish: finish },
   };
 }
 
 /** Internal-only DO: P3-05 owns public room lifecycle and seat allocation. */
 export class AuthorityGameDurableObject {
+  /**
+   * 最近一次的完整牌局，避免每个请求都从头重放整场比赛。
+   * 只在存储指纹完全一致时使用，数据库始终是唯一事实来源。
+   */
+  private cached?: {
+    readonly fingerprint: string;
+    readonly session: TableSession;
+  };
+
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly env: AuthorityEnv,
@@ -372,6 +415,18 @@ export class AuthorityGameDurableObject {
       "CREATE TABLE IF NOT EXISTS backup_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, outcome TEXT NOT NULL, reason TEXT, event_sequence INTEGER)",
     );
   }
+  /**
+   * 新一局的种子。只有本地测试夹具可复现：在固定种子上按事件序号变化，
+   * 让每一局都不同、但每次运行都相同。
+   */
+  private freshRoundSeed(eventSequence: number): string {
+    if (this.env.P3_TEST_MODE === "true" && this.env.P3_TEST_SEED)
+      return (
+        (eventSequence + 2).toString(16).padStart(8, "0") +
+        parseSecureSeed(this.env.P3_TEST_SEED).slice(8)
+      );
+    return secureSeed();
+  }
   private meta(): MetaRow | undefined {
     return [
       ...this.ctx.storage.sql.exec<MetaRow>(
@@ -379,15 +434,35 @@ export class AuthorityGameDurableObject {
       ),
     ][0];
   }
-  private async restore(meta: MetaRow): Promise<TableSession> {
-    const seed = parseSecureSeed(
-      await decryptSeed(meta.encryptedSeed, this.env),
-    );
-    const latestSnapshot = [
+  private latestSnapshot():
+    { readonly eventSequence: number; readonly payload: string } | undefined {
+    return [
       ...this.ctx.storage.sql.exec<{ eventSequence: number; payload: string }>(
         "SELECT event_sequence as eventSequence, payload FROM snapshots ORDER BY event_sequence DESC LIMIT 1",
       ),
     ][0];
+  }
+  /** 牌局号、事件条数与末序号、最新快照原文；任何一项变化都会触发完整重放。 */
+  private fingerprint(gameId: string): string {
+    const events = [
+      ...this.ctx.storage.sql.exec<{ count: number; last: number | null }>(
+        "SELECT COUNT(*) as count, MAX(sequence) as last FROM events",
+      ),
+    ][0];
+    return `${gameId}:${events.count}:${events.last}:${this.latestSnapshot()?.payload}`;
+  }
+  private async restore(meta: MetaRow): Promise<TableSession> {
+    const fingerprint = this.fingerprint(meta.gameId);
+    if (this.cached?.fingerprint === fingerprint) return this.cached.session;
+    const session = await this.replayStored(meta);
+    this.cached = { fingerprint, session };
+    return session;
+  }
+  private async replayStored(meta: MetaRow): Promise<TableSession> {
+    const seed = parseSecureSeed(
+      await decryptSeed(meta.encryptedSeed, this.env),
+    );
+    const latestSnapshot = this.latestSnapshot();
     if (latestSnapshot) {
       let snapshot: { readonly eventSequence?: unknown };
       try {
@@ -417,14 +492,15 @@ export class AuthorityGameDurableObject {
           throw new Error("stored_event_invalid");
         session = next.session;
       } else if (stored.kind === "next-round") {
-        replayedLegacyHumanSeat ||= stored.humanSeat === undefined;
+        replayedLegacyHumanSeat ||=
+          stored.humanSeats === undefined && stored.humanSeat === undefined;
         const roundSeed = parseSecureSeed(
           await decryptSeed(stored.encryptedSeed, this.env),
         );
         session = prepareNextTableSessionWithSecureSeed(
           session,
           roundSeed,
-          stored.humanSeat ?? legacyHumanSeat,
+          stored.humanSeats ?? stored.humanSeat ?? legacyHumanSeat,
         );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");
@@ -436,23 +512,26 @@ export class AuthorityGameDurableObject {
                 session,
                 stored.seat ?? legacyHumanSeat,
                 stored.cardId,
+                stored.humanSeats,
               )
             : submitReturn(
                 session,
                 stored.seat ?? legacyHumanSeat,
                 stored.cardId,
+                stored.humanSeats,
               );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");
       } else if (stored.kind === "restart-current-round") {
-        replayedLegacyHumanSeat ||= stored.humanSeat === undefined;
+        replayedLegacyHumanSeat ||=
+          stored.humanSeats === undefined && stored.humanSeat === undefined;
         const roundSeed = parseSecureSeed(
           await decryptSeed(stored.encryptedSeed, this.env),
         );
         session = restartCurrentTableSession(
           session,
           roundSeed,
-          stored.humanSeat ?? legacyHumanSeat,
+          stored.humanSeats ?? stored.humanSeat ?? legacyHumanSeat,
         );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");
@@ -460,7 +539,7 @@ export class AuthorityGameDurableObject {
         stored.kind === "test-complete-fixture" &&
         this.env.P3_TEST_MODE === "true"
       ) {
-        session = completedFixture(session);
+        session = completedFixture(session, stored.finish, stored.levels);
       } else {
         throw new Error("stored_event_invalid");
       }
@@ -515,15 +594,7 @@ export class AuthorityGameDurableObject {
         "SELECT sequence, payload FROM events ORDER BY sequence",
       ),
     ];
-    const snapshot =
-      [
-        ...this.ctx.storage.sql.exec<{
-          eventSequence: number;
-          payload: string;
-        }>(
-          "SELECT event_sequence as eventSequence, payload FROM snapshots ORDER BY event_sequence DESC LIMIT 1",
-        ),
-      ][0] ?? null;
+    const snapshot = this.latestSnapshot() ?? null;
     const commands = [
       ...this.ctx.storage.sql.exec<CommandRow>(
         "SELECT command_id as commandId, response FROM commands ORDER BY command_id",
@@ -623,6 +694,113 @@ export class AuthorityGameDurableObject {
         subjectId,
       ),
     ][0]?.seat;
+  }
+  private humanSeats(): readonly Seat[] {
+    const seats = new Set(
+      [
+        ...this.ctx.storage.sql.exec<{ seat: Seat }>(
+          "SELECT seat FROM controllers",
+        ),
+      ].map((row) => row.seat),
+    );
+    return (["south", "east", "north", "west"] as const).filter((seat) =>
+      seats.has(seat),
+    );
+  }
+  /** 把一个新事件连同快照、命令回执一次写入；`newGameId` 用于重开本局。 */
+  private commit(input: {
+    readonly meta: MetaRow;
+    readonly session: TableSession;
+    readonly stored: StoredEvent;
+    readonly commandId: string;
+    readonly response: Record<string, unknown>;
+    readonly now: number;
+    readonly newGameId?: string;
+  }): Response {
+    const sequence = input.session.stream.events.length - 1;
+    this.ctx.storage.transactionSync(() => {
+      const { sql } = this.ctx.storage;
+      if (input.newGameId) {
+        sql.exec("DELETE FROM commands");
+        sql.exec("DELETE FROM snapshots");
+        sql.exec("UPDATE meta SET game_id=? WHERE id=1", input.newGameId);
+      }
+      sql.exec(
+        "INSERT INTO events (sequence, payload) VALUES (?, ?)",
+        sequence,
+        JSON.stringify(input.stored),
+      );
+      sql.exec(
+        "INSERT INTO snapshots (event_sequence, payload) VALUES (?, ?)",
+        sequence,
+        JSON.stringify({
+          eventSequence: sequence,
+          state: view(input.session, "south"),
+        }),
+      );
+      sql.exec(
+        "INSERT INTO commands (command_id, response) VALUES (?, ?)",
+        input.commandId,
+        JSON.stringify(input.response),
+      );
+      sql.exec("UPDATE turn_state SET started_at=? WHERE id=1", input.now);
+    });
+    this.cached = {
+      fingerprint: this.fingerprint(input.newGameId ?? input.meta.gameId),
+      session: input.session,
+    };
+    return json(input.response);
+  }
+  /** 本人提交，或掉线时由机器人代为提交，一张贡牌或还贡牌。 */
+  private submitTributeCard(input: {
+    readonly meta: MetaRow;
+    readonly session: TableSession;
+    readonly seat: Seat;
+    readonly kind: "tribute" | "return";
+    readonly cardId: string;
+    readonly commandId: string;
+    readonly now: number;
+    readonly byBot?: boolean;
+  }): Response {
+    const humanSeats = this.humanSeats();
+    let next: TableSession;
+    try {
+      next = (input.kind === "tribute" ? submitTribute : submitReturn)(
+        input.session,
+        input.seat,
+        input.cardId,
+        humanSeats,
+      );
+    } catch {
+      return json({ error: "invalid_tribute_card" }, 422);
+    }
+    const eventSequence = next.stream.events.length - 1;
+    return this.commit({
+      meta: input.meta,
+      session: next,
+      stored: {
+        kind: "tribute",
+        action: input.kind,
+        cardId: input.cardId,
+        seat: input.seat,
+        humanSeats,
+      },
+      commandId: input.commandId,
+      response: {
+        acknowledged: true,
+        commandId: input.commandId,
+        eventSequence,
+        ...(input.byBot
+          ? {}
+          : {
+              accepted: true,
+              appliedEventSequence: eventSequence,
+              appliedCardIds: [input.cardId],
+              view: view(next, input.seat, input.meta.gameId),
+            }),
+      },
+      now: input.now,
+    });
   }
   private botControlled(seat: Seat): boolean {
     return Boolean(
@@ -755,7 +933,9 @@ export class AuthorityGameDurableObject {
           turnStartedAt: this.turnStartedAt(),
           botControlled: this.botControlled(session.game.state.current),
           completed: session.game.state.completed,
+          matchOver: matchWinner(session) !== undefined,
           tributePending: session.match.tributePhase !== "ready",
+          tributeSeats: pendingTributeSeats(session),
         });
       } catch {
         return this.unavailableState();
@@ -878,19 +1058,20 @@ export class AuthorityGameDurableObject {
     }
     if (
       this.env.P3_TEST_MODE === "true" &&
-      path === "/internal-corrupt-event-gap"
-    ) {
-      this.ctx.storage.sql.exec("DELETE FROM events WHERE sequence=0");
-      return json({ ok: true });
-    }
-    if (
-      this.env.P3_TEST_MODE === "true" &&
       path === "/internal-complete-round"
     ) {
       this.ctx.storage.sql.exec(
         "INSERT OR REPLACE INTO events (sequence, payload) VALUES (?, ?)",
         -1,
-        JSON.stringify({ kind: "test-complete-fixture" } satisfies StoredEvent),
+        JSON.stringify({
+          kind: "test-complete-fixture",
+          ...(Array.isArray(payload.finish)
+            ? { finish: payload.finish as readonly Seat[] }
+            : {}),
+          ...(payload.levels
+            ? { levels: payload.levels as TableSession["match"]["levels"] }
+            : {}),
+        } satisfies StoredEvent),
       );
       return json({ ok: true });
     }
@@ -987,61 +1168,36 @@ export class AuthorityGameDurableObject {
           },
           409,
         );
-      const roundSeed = parseSecureSeed(secureSeed());
+      if (matchWinner(session)) return json({ error: "match_over" }, 409);
+      const roundSeed = parseSecureSeed(
+        this.freshRoundSeed(session.stream.events.length),
+      );
+      const humanSeats = this.humanSeats();
       let restarted: TableSession;
       try {
-        restarted = restartCurrentTableSession(
-          session,
-          roundSeed,
-          subjectSeat ?? "south",
-        );
+        restarted = restartCurrentTableSession(session, roundSeed, humanSeats);
       } catch {
         return json({ error: "round_restart_rejected" }, 422);
       }
-      const event = restarted.stream.events.at(-1)!;
       const gameId = opaqueId();
-      const encryptedSeed = await encryptSeed(roundSeed, this.env);
-      const response = {
-        acknowledged: true,
+      return this.commit({
+        meta,
+        session: restarted,
+        stored: {
+          kind: "restart-current-round",
+          encryptedSeed: await encryptSeed(roundSeed, this.env),
+          humanSeats,
+        },
         commandId: payload.commandId,
-        gameId,
-        eventSequence: event.sequence,
-      };
-      this.ctx.storage.transactionSync(() => {
-        this.ctx.storage.sql.exec("DELETE FROM commands");
-        this.ctx.storage.sql.exec("DELETE FROM snapshots");
-        this.ctx.storage.sql.exec(
-          "INSERT INTO events (sequence, payload) VALUES (?, ?)",
-          event.sequence,
-          JSON.stringify({
-            kind: "restart-current-round",
-            encryptedSeed,
-            humanSeat: subjectSeat ?? "south",
-          } satisfies StoredEvent),
-        );
-        this.ctx.storage.sql.exec(
-          "UPDATE meta SET game_id=? WHERE id=1",
+        response: {
+          acknowledged: true,
+          commandId: payload.commandId,
           gameId,
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO snapshots (event_sequence, payload) VALUES (?, ?)",
-          event.sequence,
-          JSON.stringify({
-            eventSequence: event.sequence,
-            state: view(restarted, "south"),
-          }),
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO commands (command_id, response) VALUES (?, ?)",
-          payload.commandId,
-          JSON.stringify(response),
-        );
-        this.ctx.storage.sql.exec(
-          "UPDATE turn_state SET started_at=? WHERE id=1",
-          payload.now,
-        );
+          eventSequence: restarted.stream.events.length - 1,
+        },
+        now: payload.now,
+        newGameId: gameId,
       });
-      return json(response);
     }
     if (path === "/view") {
       try {
@@ -1049,8 +1205,8 @@ export class AuthorityGameDurableObject {
           view(
             await this.restore(meta),
             subjectSeat ?? "south",
-            true,
             meta.gameId,
+            true,
           ),
         );
       } catch {
@@ -1087,52 +1243,40 @@ export class AuthorityGameDurableObject {
       }
       if (!session.game.state.completed)
         return json({ error: "round_not_complete" }, 422);
-      const nextSeed = parseSecureSeed(secureSeed());
+      if (matchWinner(session)) return json({ error: "match_over" }, 409);
+      const nextSeed = parseSecureSeed(
+        this.freshRoundSeed(session.stream.events.length),
+      );
       if (nextSeed === session.match.roundSeed)
         return json({ error: "seed_regeneration_failed" }, 503);
+      const humanSeats = this.humanSeats();
       let next: TableSession;
       try {
         next = prepareNextTableSessionWithSecureSeed(
           session,
           nextSeed,
-          subjectSeat ?? "south",
+          humanSeats,
         );
       } catch {
         return json({ error: "round_transition_rejected" }, 422);
       }
-      const event = next.stream.events.at(-1)!;
-      const stored: StoredEvent = {
-        kind: "next-round",
-        encryptedSeed: await encryptSeed(nextSeed, this.env),
-        humanSeat: subjectSeat ?? "south",
-      };
-      const response = {
-        acknowledged: true,
+      return this.commit({
+        meta,
+        session: next,
+        stored: {
+          kind: "next-round",
+          encryptedSeed: await encryptSeed(nextSeed, this.env),
+          humanSeats,
+        },
         commandId: payload.commandId,
-        eventSequence: event.sequence,
-        view: view(next, "south"),
-      };
-      this.ctx.storage.transactionSync(() => {
-        this.ctx.storage.sql.exec(
-          "INSERT INTO events (sequence, payload) VALUES (?, ?)",
-          event.sequence,
-          JSON.stringify(stored),
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO snapshots (event_sequence, payload) VALUES (?, ?)",
-          event.sequence,
-          JSON.stringify({
-            eventSequence: event.sequence,
-            state: view(next, "south"),
-          }),
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO commands (command_id, response) VALUES (?, ?)",
-          payload.commandId,
-          JSON.stringify(response),
-        );
+        response: {
+          acknowledged: true,
+          commandId: payload.commandId,
+          eventSequence: next.stream.events.length - 1,
+          view: view(next, "south", meta.gameId),
+        },
+        now: payload.now,
       });
-      return json(response);
     }
     if (path === "/bot-command") {
       if (!isOwner || typeof payload.commandId !== "string")
@@ -1150,6 +1294,25 @@ export class AuthorityGameDurableObject {
       } catch {
         return this.unavailableState();
       }
+      const pendingSeats = pendingTributeSeats(session);
+      if (pendingSeats.length > 0) {
+        const absentSeat = pendingSeats.find((item) =>
+          this.botControlled(item),
+        );
+        const choice =
+          absentSeat && automatedTributeChoice(session, absentSeat);
+        if (!absentSeat || !choice)
+          return json({ error: "bot_not_controlling" }, 409);
+        return this.submitTributeCard({
+          meta,
+          session,
+          seat: absentSeat,
+          ...choice,
+          commandId: payload.commandId,
+          now: payload.now,
+          byBot: true,
+        });
+      }
       const seat = session.game.state.current;
       if (!this.botControlled(seat))
         return json({ error: "bot_not_controlling" }, 409);
@@ -1160,38 +1323,19 @@ export class AuthorityGameDurableObject {
         return json({ error: "bot_action_unavailable" }, 422);
       const result = applyTableSessionAction(session, action);
       if (!result.ok) return json({ error: result.code }, 422);
-      const event = result.session.stream.events.at(-1)!;
-      const response = {
-        acknowledged: true,
+      return this.commit({
+        meta,
+        session: result.session,
+        stored: { kind: "action", action },
         commandId: payload.commandId,
-        decisionDurationMs,
-        eventSequence: event.sequence,
-      };
-      this.ctx.storage.transactionSync(() => {
-        this.ctx.storage.sql.exec(
-          "INSERT INTO events (sequence, payload) VALUES (?, ?)",
-          event.sequence,
-          JSON.stringify({ kind: "action", action } satisfies StoredEvent),
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO snapshots (event_sequence, payload) VALUES (?, ?)",
-          event.sequence,
-          JSON.stringify({
-            eventSequence: event.sequence,
-            state: view(result.session, "south"),
-          }),
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO commands (command_id, response) VALUES (?, ?)",
-          payload.commandId,
-          JSON.stringify(response),
-        );
-        this.ctx.storage.sql.exec(
-          "UPDATE turn_state SET started_at=? WHERE id=1",
-          payload.now,
-        );
+        response: {
+          acknowledged: true,
+          commandId: payload.commandId,
+          decisionDurationMs,
+          eventSequence: result.session.stream.events.length - 1,
+        },
+        now: payload.now,
       });
-      return json(response);
     }
     if (
       path !== "/command" ||
@@ -1205,7 +1349,15 @@ export class AuthorityGameDurableObject {
         payload.commandId,
       ),
     ][0];
-    if (duplicate) return json(JSON.parse(duplicate.response));
+    if (duplicate) {
+      // 回执里有提交者的手牌，只能还给提交者本人。
+      const original = JSON.parse(duplicate.response) as {
+        readonly view?: { readonly seat?: Seat };
+      };
+      return subjectSeat && original.view?.seat === subjectSeat
+        ? json(original)
+        : json({ error: "command_id_conflict" }, 409);
+    }
     let session: TableSession;
     try {
       session = await this.restore(meta);
@@ -1223,60 +1375,26 @@ export class AuthorityGameDurableObject {
         },
         409,
       );
+    if (matchWinner(session)) return json({ error: "match_over" }, 409);
     if (
       (payload.kind === "tribute" || payload.kind === "return") &&
       Array.isArray(payload.cardIds) &&
       payload.cardIds.length === 1 &&
       typeof payload.cardIds[0] === "string"
     ) {
-      const tributeKind: "tribute" | "return" = payload.kind;
-      const tributeCardId = payload.cardIds[0];
-      let next: TableSession;
-      try {
-        next =
-          tributeKind === "tribute"
-            ? submitTribute(session, subjectSeat, tributeCardId)
-            : submitReturn(session, subjectSeat, tributeCardId);
-      } catch {
-        return json({ error: "invalid_tribute_card" }, 422);
-      }
-      const event = next.stream.events.at(-1)!;
-      const response = {
-        acknowledged: true,
-        accepted: true,
+      return this.submitTributeCard({
+        meta,
+        session,
+        seat: subjectSeat,
+        kind: payload.kind,
+        cardId: payload.cardIds[0],
         commandId: payload.commandId,
-        eventSequence: event.sequence,
-        appliedEventSequence: event.sequence,
-        appliedCardIds: [tributeCardId],
-        view: view(next, subjectSeat, false, meta.gameId),
-      };
-      this.ctx.storage.transactionSync(() => {
-        this.ctx.storage.sql.exec(
-          "INSERT INTO events (sequence, payload) VALUES (?, ?)",
-          event.sequence,
-          JSON.stringify({
-            kind: "tribute",
-            action: tributeKind,
-            cardId: tributeCardId,
-            seat: subjectSeat,
-          } satisfies StoredEvent),
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO snapshots (event_sequence, payload) VALUES (?, ?)",
-          event.sequence,
-          JSON.stringify({
-            eventSequence: event.sequence,
-            state: view(next, "south"),
-          }),
-        );
-        this.ctx.storage.sql.exec(
-          "INSERT INTO commands (command_id, response) VALUES (?, ?)",
-          payload.commandId,
-          JSON.stringify(response),
-        );
+        now: payload.now,
       });
-      return json(response);
     }
+    // 贡牌没完成就出牌，会在交换后被覆盖。
+    if (session.match.tributePhase !== "ready")
+      return json({ error: "tribute_pending" }, 409);
     if (session.game.state.current !== subjectSeat)
       return json({ error: "not_your_turn" }, 409);
     let action: TurnAction | undefined;
@@ -1290,40 +1408,22 @@ export class AuthorityGameDurableObject {
     if (!action) return json({ error: "invalid_action" }, 422);
     const result = applyTableSessionAction(session, action);
     if (!result.ok) return json({ error: result.code }, 422);
-    const event = result.session.stream.events.at(-1)!;
-    const response = {
-      acknowledged: true,
-      accepted: true,
+    const eventSequence = result.session.stream.events.length - 1;
+    return this.commit({
+      meta,
+      session: result.session,
+      stored: { kind: "action", action },
       commandId: payload.commandId,
-      eventSequence: event.sequence,
-      appliedEventSequence: event.sequence,
-      appliedCardIds: action.type === "play" ? action.cardIds : [],
-      view: view(result.session, subjectSeat, false, meta.gameId),
-    };
-    this.ctx.storage.transactionSync(() => {
-      this.ctx.storage.sql.exec(
-        "INSERT INTO events (sequence, payload) VALUES (?, ?)",
-        event.sequence,
-        JSON.stringify({ kind: "action", action } satisfies StoredEvent),
-      );
-      this.ctx.storage.sql.exec(
-        "INSERT INTO snapshots (event_sequence, payload) VALUES (?, ?)",
-        event.sequence,
-        JSON.stringify({
-          eventSequence: event.sequence,
-          state: view(result.session, "south"),
-        }),
-      );
-      this.ctx.storage.sql.exec(
-        "INSERT INTO commands (command_id, response) VALUES (?, ?)",
-        payload.commandId,
-        JSON.stringify(response),
-      );
-      this.ctx.storage.sql.exec(
-        "UPDATE turn_state SET started_at=? WHERE id=1",
-        payload.now,
-      );
+      response: {
+        acknowledged: true,
+        accepted: true,
+        commandId: payload.commandId,
+        eventSequence,
+        appliedEventSequence: eventSequence,
+        appliedCardIds: action.type === "play" ? action.cardIds : [],
+        view: view(result.session, subjectSeat, meta.gameId),
+      },
+      now: payload.now,
     });
-    return json(response);
   }
 }

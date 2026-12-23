@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../../frontend/node_modules/esbuild/lib/main.js";
-import { Miniflare } from "../poc/node_modules/miniflare/dist/src/index.js";
+import { startMiniflare } from "./support/miniflare.mjs";
 
 const temporaryPaths = [];
 
@@ -21,7 +21,7 @@ async function createRuntime(rateLimitPerMinute = "100") {
     platform: "browser",
     target: "es2022",
   });
-  return new Miniflare({
+  return startMiniflare({
     modules: true,
     scriptPath,
     compatibilityDate: "2026-07-23",
@@ -140,7 +140,7 @@ test("P3-09: 四席仅获得自己的手牌；伪造 actor 与跨席访问均不
       `/v1/rooms/${roomId}/actions`,
       {
         commandId: "forged-south-action",
-        expectedEventSequence: 0,
+        expectedEventSequence: projections[0].eventSequence,
         kind: "pass",
         actor: "east",
       },

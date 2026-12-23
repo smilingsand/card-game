@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../../frontend/node_modules/esbuild/lib/main.js";
-import { Miniflare } from "../poc/node_modules/miniflare/dist/src/index.js";
+import { startMiniflare } from "./support/miniflare.mjs";
 import { afterEach, expect, test } from "vitest";
 
 const temporaryPaths = [];
@@ -22,7 +22,7 @@ async function createRuntime(rateLimitPerMinute = "30", persistentDirectory) {
     platform: "browser",
     target: "es2022",
   });
-  return new Miniflare({
+  return startMiniflare({
     modules: true,
     scriptPath,
     compatibilityDate: "2026-07-23",
@@ -186,6 +186,7 @@ test("P3-04: 权威动作 ACK 幂等、序号连续且未授权回放被拒绝",
     const cardId = (await initial.json()).hand[0].id;
     const command = JSON.stringify({
       commandId: "command-1",
+      expectedEventSequence: -1,
       kind: "play",
       cardIds: [cardId],
     });
@@ -225,7 +226,7 @@ test("P3-04: 权威动作 ACK 幂等、序号连续且未授权回放被拒绝",
       { headers: { cookie } },
     );
     expect(await authorizedReplay.json()).toEqual(
-      expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v5" }),
+      expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v6" }),
     );
   } finally {
     await runtime.dispose();
@@ -258,7 +259,12 @@ test("P3-04: 并发不同命令由同一 DO 串行化", async () => {
         {
           method: "POST",
           headers: { cookie, "content-type": "application/json" },
-          body: JSON.stringify({ commandId, kind: "play", cardIds: [cardId] }),
+          body: JSON.stringify({
+            commandId,
+            expectedEventSequence: -1,
+            kind: "play",
+            cardIds: [cardId],
+          }),
         },
       );
     const responses = await Promise.all([
@@ -276,7 +282,7 @@ test("P3-04: 并发不同命令由同一 DO 串行化", async () => {
       { headers: { cookie } },
     );
     expect(await replay.json()).toEqual(
-      expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v5" }),
+      expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v6" }),
     );
   } finally {
     await runtime.dispose();
@@ -309,6 +315,7 @@ test("P3-04: SQLite DO 冷启动后由事件流恢复", async () => {
         headers: { cookie, "content-type": "application/json" },
         body: JSON.stringify({
           commandId: "cold-action",
+          expectedEventSequence: -1,
           kind: "play",
           cardIds: [cardId],
         }),
@@ -322,7 +329,7 @@ test("P3-04: SQLite DO 冷启动后由事件流恢复", async () => {
         { headers: { cookie } },
       );
       expect(await replay.json()).toEqual(
-        expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v5" }),
+        expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v6" }),
       );
     } finally {
       await second.dispose();
@@ -381,9 +388,13 @@ test("P3-04: 新比赛生成新 gameId 与全宽 seed，重启后同局 seed 保
         {
           method: "POST",
           headers: { cookie, "content-type": "application/json" },
-          body: "{}",
+          body: JSON.stringify({
+            commandId: "rematch-1",
+            expectedEventSequence: -1,
+          }),
         },
       );
+      expect(restarted.status).toBe(200);
       const next = await restarted.json();
       const nextAudit = await internalAuthority(
         second,
@@ -422,6 +433,7 @@ test("P3-04: 新比赛清除旧命令、事件与快照", async () => {
     const cardId = (await before.json()).hand[0].id;
     const command = JSON.stringify({
       commandId: "old-command",
+      expectedEventSequence: -1,
       kind: "play",
       cardIds: [cardId],
     });
@@ -448,7 +460,10 @@ test("P3-04: 新比赛清除旧命令、事件与快照", async () => {
       {
         method: "POST",
         headers: { cookie, "content-type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({
+          commandId: "fresh-room-rematch",
+          expectedEventSequence: 0,
+        }),
       },
     );
     expect(
@@ -597,6 +612,7 @@ test("P3-04: 篡改快照后恢复安全拒绝且不泄露状态", async () => {
         headers: { cookie, "content-type": "application/json" },
         body: JSON.stringify({
           commandId: "stored",
+          expectedEventSequence: -1,
           kind: "play",
           cardIds: [cardId],
         }),

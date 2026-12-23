@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../../frontend/node_modules/esbuild/lib/main.js";
-import { Miniflare } from "../poc/node_modules/miniflare/dist/src/index.js";
+import { startMiniflare } from "./support/miniflare.mjs";
 
 const temporaryPaths = [];
 
@@ -21,7 +21,7 @@ async function createRuntime() {
     platform: "browser",
     target: "es2022",
   });
-  return new Miniflare({
+  return startMiniflare({
     modules: true,
     scriptPath,
     compatibilityDate: "2026-07-23",

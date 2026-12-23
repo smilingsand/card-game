@@ -1,31 +1,13 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type KeyboardEvent
-} from "react";
-import {
-  actionFromPublicEvent,
-  formatCard,
-  groupHumanDisplayCards,
-  groupOrderedDisplayCards,
-  moveHumanDisplayCard,
-  reconcileHumanDisplayOrder,
-  TABLE_STRATEGY,
-  type Card,
-  type Seat
-} from "@card-game/guandan-core";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TABLE_STRATEGY, type Seat } from "@card-game/guandan-core";
 import {
   createHttpMultiplayerClient,
   type GameProjection,
   type MultiplayerClient,
   type RoomProjection
 } from "./client";
+import { RulesDialog } from "../components/table/RulesDialog";
 import { MultiplayerTable } from "./MultiplayerTable";
-import type { TablePosition } from "./seat-projection";
 
 const PRESET_NAMES = [
   "曹操",
@@ -73,9 +55,61 @@ function messageFor(error: unknown): string {
     invalid_action: "所选牌组不是当前可出的合法牌，请重新选择。",
     not_your_turn: "动作未提交：现在还没轮到你出牌。",
     seat_under_bot_control: "动作未提交：该座位正由机器人托管，本动作结束后会自动恢复。",
+    tribute_pending: "还有玩家没完成进贡或还贡，请稍候。",
+    match_over: "整场比赛已经结束，请由房主重新开赛。",
+    invalid_tribute_card: "这张牌不能用来进贡或还贡，请重新选择。",
+    invalid_invite: "邀请码不正确。",
+    room_not_found: "找不到这个房间，可能已经关闭。",
+    room_closed: "房间已经关闭。",
+    room_expired: "房间已经过期。",
+    not_in_room: "你已不在这个房间，可以用邀请码重新加入。",
+    room_already_started: "这个房间已经开局，不能再加入。",
+    room_full: "房间已满。",
+    seat_unavailable: "这个座位已经有人，请换一个座位。",
+    display_name_in_use: "这个名称已被房间里的人使用，请换一个。",
+    invalid_display_name: "名称需为 2–16 个文字或数字。",
+    players_not_ready: "还有玩家没准备好。",
     network_request_failed: "提交失败：无法连接权威服务端。"
   };
   return messages[code] ?? `操作失败：${code}`;
+}
+
+/** 这些错误重试也不会好，自动重连应当停止。 */
+const PERMANENT_ROOM_ERRORS = new Set([
+  "not_in_room",
+  "room_closed",
+  "room_expired",
+  "room_not_found",
+  "unauthorized"
+]);
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000] as const;
+const RECONNECTING_NOTICE = "连接已断开，正在自动重连。";
+
+/**
+ * 同一时间只取一次数据；进行中又收到更新通知时，结束后再补取一次。
+ * 直接丢弃后来的通知，界面会停在旧状态，直到下一次通知才恢复。
+ */
+function coalesce(load: (id: string) => Promise<void>): (id: string) => Promise<void> {
+  let active: Promise<void> | undefined;
+  let again = false;
+  const run = async (id: string) => {
+    do {
+      again = false;
+      try {
+        await load(id);
+      } catch (error) {
+        if (!again) throw error;
+      }
+    } while (again);
+  };
+  return (id) => {
+    if (active) again = true;
+    else
+      active = run(id).finally(() => {
+        active = undefined;
+      });
+    return active;
+  };
 }
 
 export function MultiplayerApp({
@@ -108,7 +142,7 @@ export function MultiplayerApp({
   const [restartPending, setRestartPending] = useState(false);
   const eventSequenceRef = useRef(0);
   const roomPhaseRef = useRef<RoomProjection["phase"] | undefined>(undefined);
-  const projectionRefreshRef = useRef<Promise<void> | undefined>(undefined);
+  const reconnectAttemptRef = useRef(0);
   const lobbyPendingRef = useRef(false);
   const latestGameProjectionRef = useRef<{
     readonly gameId?: string;
@@ -121,14 +155,12 @@ export function MultiplayerApp({
   const [rulesOpen, setRulesOpen] = useState(false);
   const [handLayout, setHandLayout] = useState<"stacked" | "flat">("stacked");
   const name = displayName === "custom" ? customName.trim() : displayName;
-  const viewerSeat =
-    game?.seat ??
-    room?.seats.find((item) => item.controller === "human" && item.isHost)?.seat ??
-    seat;
+  const viewerSeat = game?.seat ?? room?.viewerSeat ?? seat;
   const hasRoom = Boolean(room);
   const isHost = room?.seats.find((item) => item.seat === viewerSeat)?.isHost === true;
   const viewerReady = room?.seats.find((item) => item.seat === viewerSeat)?.ready === true;
   const allPlayersReady = room?.seats.every((item) => item.ready) === true;
+  const displayedFinish = game?.match?.winner ? game.finished : game?.match?.previousFinish;
   const matchSeatName = (logicalSeat: Seat) => {
     if (logicalSeat === viewerSeat) return `${SEAT_LABEL[logicalSeat]}（你）`;
     const seated = room?.seats.find((item) => item.seat === logicalSeat);
@@ -153,36 +185,29 @@ export function MultiplayerApp({
     setEventSequence(nextGame.eventSequence);
   }, []);
 
-  const refreshGameProjection = useCallback(
-    (id: string) => {
-      if (projectionRefreshRef.current) return projectionRefreshRef.current;
-      const refresh = client
-        .getGameView(id)
-        .then(applyGameProjection)
-        .finally(() => {
-          if (projectionRefreshRef.current === refresh) projectionRefreshRef.current = undefined;
-        });
-      projectionRefreshRef.current = refresh;
-      return refresh;
-    },
+  const refreshGameProjection = useMemo(
+    () => coalesce((id) => client.getGameView(id).then(applyGameProjection)),
     [applyGameProjection, client]
   );
 
-  const refreshRoom = useCallback(
-    async (id: string) => {
-      const next = await client.getRoom(id);
-      // A delayed lobby projection from a selection refresh must not take an
-      // already-started room back to the lobby screen.
-      setRoom((current) =>
-        current?.roomId === next.roomId && current.phase === "started" && next.phase === "lobby"
-          ? current
-          : next
-      );
-      if (next.phase === "started") {
-        await refreshGameProjection(id);
-        setNotice((current) => (current.includes("创建或加入房间") ? "已恢复房间连接。" : current));
-      }
-    },
+  const refreshRoom = useMemo(
+    () =>
+      coalesce(async (id) => {
+        const next = await client.getRoom(id);
+        // A delayed lobby projection from a selection refresh must not take an
+        // already-started room back to the lobby screen.
+        setRoom((current) =>
+          current?.roomId === next.roomId && current.phase === "started" && next.phase === "lobby"
+            ? current
+            : next
+        );
+        if (next.phase === "started") {
+          await refreshGameProjection(id);
+          setNotice((current) =>
+            current.includes("创建或加入房间") ? "已恢复房间连接。" : current
+          );
+        }
+      }),
     [client, refreshGameProjection]
   );
 
@@ -202,24 +227,67 @@ export function MultiplayerApp({
 
   useEffect(() => {
     if (!roomId || !hasRoom) return;
+    const refresh = () => {
+      const refreshed =
+        roomPhaseRef.current === "started" && !tableExitedRef.current
+          ? refreshGameProjection(roomId)
+          : refreshRoom(roomId);
+      void refreshed.catch((error) => setNotice(messageFor(error)));
+    };
     return client.connect({
       roomId,
       lastEventSequence: eventSequenceRef.current,
-      onStatus: setConnection,
+      onStatus: (status) => {
+        setConnection(status);
+        if (status !== "connected") return;
+        reconnectAttemptRef.current = 0;
+        setNotice((current) => (current === RECONNECTING_NOTICE ? "已重新连接。" : current));
+        // 断线期间的更新通知收不到，连上后主动取一次最新状态。
+        refresh();
+      },
       onRoomClosed: onExit,
       onEvent: (sequence) => {
         if (Number.isInteger(sequence)) setEventSequence(sequence as number);
-        const refresh =
-          roomPhaseRef.current === "started" && !tableExitedRef.current
-            ? refreshGameProjection(roomId)
-            : refreshRoom(roomId);
-        void refresh.catch((error) => setNotice(messageFor(error)));
+        refresh();
       }
     });
   }, [client, connectionEpoch, hasRoom, onExit, refreshGameProjection, refreshRoom, roomId]);
 
+  // 断线后自动重连：先确认房间还在、座位还在，再建立新连接。
+  useEffect(() => {
+    if (!roomId || !hasRoom || (connection !== "disconnected" && connection !== "error")) return;
+    let timer: number | undefined;
+    let cancelled = false;
+    const schedule = () => {
+      const attempt = reconnectAttemptRef.current++;
+      timer = window.setTimeout(
+        () => {
+          refreshRoom(roomId)
+            .then(() => {
+              if (!cancelled) setConnectionEpoch((current) => current + 1);
+            })
+            .catch((error: unknown) => {
+              if (cancelled) return;
+              if (error instanceof Error && PERMANENT_ROOM_ERRORS.has(error.message))
+                setNotice(messageFor(error));
+              else schedule();
+            });
+        },
+        RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)]
+      );
+    };
+    setNotice(RECONNECTING_NOTICE);
+    schedule();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [connection, connectionEpoch, hasRoom, refreshRoom, roomId]);
+
   useEffect(() => {
     if (!import.meta.env.DEV || room?.phase !== "started" || !roomId || !game) return;
+    // 等真人交贡牌或整场已结束时，机器人本来就不该行动。
+    if (game.tributeWaitingSeats?.length || game.match?.winner) return;
     if (room.seats.find((item) => item.seat === game.current)?.controller !== "bot") return;
 
     const observedGameId = game.gameId;
@@ -256,7 +324,6 @@ export function MultiplayerApp({
       await operation();
     } catch (error) {
       setNotice(messageFor(error));
-      setConnection("error");
     } finally {
       lobbyPendingRef.current = false;
       setLobbyPending(false);
@@ -342,11 +409,14 @@ export function MultiplayerApp({
             : kind === "tribute"
               ? "已完成进贡。"
               : kind === "return"
-                ? "已完成还贡，下一局开始。"
+                ? "已完成还贡。"
                 : "已出牌。"
         );
       })
-      .catch((error) => setNotice(messageFor(error)))
+      .catch((error) => {
+        setNotice(messageFor(error));
+        void refreshGameProjection(roomId).catch(() => undefined);
+      })
       .finally(() => setActionPending(false));
   };
   const restart = (kind: "match" | "round") => {
@@ -424,14 +494,10 @@ export function MultiplayerApp({
         <div className="game-title">
           <h1>多人联网掼蛋</h1>
           <span className="preview-profile" aria-label="机器人策略">
-            （策略：{TABLE_STRATEGY.name} {TABLE_STRATEGY.id}）
+            （策略：{TABLE_STRATEGY.id}）
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setRulesOpen((open) => !open)}
-          aria-expanded={rulesOpen}
-        >
+        <button type="button" onClick={() => setRulesOpen(true)} aria-haspopup="dialog">
           规则
         </button>
         <button
@@ -444,7 +510,7 @@ export function MultiplayerApp({
         <button
           type="button"
           onClick={() => restart("round")}
-          disabled={!game || !isHost || restartPending}
+          disabled={!game || !isHost || restartPending || game.match?.winner !== undefined}
         >
           重开本局
         </button>
@@ -459,18 +525,13 @@ export function MultiplayerApp({
           退出
         </button>
       </header>
-      {game?.match?.previousFinish ? (
+      {game?.match && displayedFinish ? (
         <section className="round-announcement" aria-label="本局结算与下一局提示">
-          <span>完成顺序：{game.match.previousFinish.map(matchSeatName).join("、")}。</span>
+          <span>完成顺序：{displayedFinish.map(matchSeatName).join("、")}。</span>
           <strong>{game.match.tributeHint}</strong>
         </section>
       ) : null}
-      {rulesOpen ? (
-        <aside aria-label="规则入口">
-          本局规则以项目的 <code>docs/resolved-rules.md</code>{" "}
-          为唯一口径；牌型与跟牌均由权威服务端判定。
-        </aside>
-      ) : null}
+      {rulesOpen ? <RulesDialog onClose={() => setRulesOpen(false)} /> : null}
       {!game ? (
         <p role="status">
           {notice} 连接：{connection}
@@ -587,306 +648,13 @@ export function MultiplayerApp({
           onPass={() => submit("pass")}
           onPlay={(cardIds) => submit("play", cardIds)}
           onTribute={(kind, cardId) => submit(kind, [cardId])}
-          onStaleLeadingSelection={() => {
-            setNotice("正在同步服务端提供的当前合法出牌。");
-            return refreshRoom(roomId).catch((error) => setNotice(messageFor(error)));
-          }}
+          onRestartMatch={isHost ? () => restart("match") : undefined}
+          restartPending={restartPending}
           handLayout={handLayout}
           actionPending={actionPending}
           notice={notice}
         />
       ) : null}
     </main>
-  );
-}
-
-export function LegacyGameView({
-  game,
-  positions,
-  seats,
-  onPass,
-  onPlay,
-  onStaleLeadingSelection,
-  handLayout,
-  actionPending,
-  notice
-}: {
-  readonly game: GameProjection;
-  readonly positions: Record<TablePosition, Seat>;
-  readonly seats: RoomProjection["seats"];
-  readonly onPass: () => void;
-  readonly onPlay: (cardIds: readonly string[]) => void;
-  readonly onStaleLeadingSelection: () => Promise<void>;
-  readonly handLayout: "stacked" | "flat";
-  readonly actionPending: boolean;
-  readonly notice: string;
-}) {
-  const [selectedCardIds, setSelectedCardIds] = useState<readonly string[]>([]);
-  const [displayOrder, setDisplayOrder] = useState<readonly string[]>();
-  const [draggingCardId, setDraggingCardId] = useState<string>();
-  const staleLeadingSelectionRef = useRef<string | undefined>(undefined);
-  const canAct = game.current === game.seat;
-  const cardsById = useMemo(() => new Map(game.hand.map((card) => [card.id, card])), [game.hand]);
-  const hand = useMemo(
-    () =>
-      reconcileHumanDisplayOrder(
-        displayOrder,
-        game.hand.map((card) => card.id),
-        cardsById,
-        game.levelRank ?? "2"
-      ),
-    [cardsById, displayOrder, game.hand, game.levelRank]
-  );
-  const handGroups = displayOrder
-    ? groupOrderedDisplayCards(hand, cardsById)
-    : groupHumanDisplayCards(hand, cardsById, game.levelRank ?? "2");
-  useEffect(() => {
-    setSelectedCardIds((current) =>
-      current.filter((cardId) => game.hand.some((card) => card.id === cardId))
-    );
-  }, [game.hand]);
-  // Legal actions are personal and are empty whenever this seat does not own
-  // the turn.  Do not leave an old highlighted selection on the table after
-  // Authority advances to another player.
-  useEffect(() => {
-    if (!canAct) setSelectedCardIds([]);
-  }, [canAct, game.eventSequence]);
-  useEffect(() => {
-    setDisplayOrder(undefined);
-  }, [game.gameId]);
-  const selectedPlay = game.legalActions?.find(
-    (action) => action.type === "play" && sameCards(action.cardIds, selectedCardIds)
-  );
-  const leadingSingleSelection =
-    canAct && game.current === game.leader && selectedCardIds.length === 1 && !selectedPlay;
-  useEffect(() => {
-    if (!leadingSingleSelection) return;
-    const key = `${game.gameId ?? "current"}:${game.eventSequence}:${selectedCardIds[0]}`;
-    if (staleLeadingSelectionRef.current === key) return;
-    staleLeadingSelectionRef.current = key;
-    void onStaleLeadingSelection();
-  }, [
-    game.eventSequence,
-    game.gameId,
-    leadingSingleSelection,
-    onStaleLeadingSelection,
-    selectedCardIds
-  ]);
-  const recentActions = new Map(
-    (game.publicEvents ?? [])
-      .map(actionFromPublicEvent)
-      .filter((action): action is NonNullable<typeof action> => action !== undefined)
-      .slice(-4)
-      .map((action) => [action.actor, action])
-  );
-  const displayName = (logicalSeat: Seat) => {
-    const entry = seats.find((item) => item.seat === logicalSeat);
-    return entry?.controller === "human"
-      ? (entry.displayName ?? "玩家")
-      : botName(logicalSeat, seats);
-  };
-  const toggleCard = (cardId: string) => {
-    if (!canAct) return;
-    setSelectedCardIds((current) =>
-      current.includes(cardId) ? current.filter((id) => id !== cardId) : [...current, cardId]
-    );
-  };
-  const moveCard = (movingCardId: string, targetCardId: string) => {
-    const next = moveHumanDisplayCard(hand, movingCardId, targetCardId);
-    if (next !== hand) setDisplayOrder(next);
-  };
-  const dragStart = (event: DragEvent<HTMLButtonElement>, cardId: string) => {
-    event.dataTransfer.setData("text/plain", cardId);
-    event.dataTransfer.effectAllowed = "move";
-    setDraggingCardId(cardId);
-  };
-  const dropOnCard = (event: DragEvent<HTMLButtonElement>, targetCardId: string) => {
-    event.preventDefault();
-    const movingCardId = event.dataTransfer.getData("text/plain") || draggingCardId;
-    if (movingCardId) moveCard(movingCardId, targetCardId);
-    setDraggingCardId(undefined);
-  };
-  const reorderWithKeyboard = (event: KeyboardEvent<HTMLButtonElement>, cardId: string) => {
-    if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
-    const index = hand.indexOf(cardId);
-    const targetIndex = event.key === "ArrowLeft" ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= hand.length) return;
-    event.preventDefault();
-    const next = [...hand];
-    [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
-    setDisplayOrder(next);
-  };
-  return (
-    <section aria-label="个人牌局视图" className="multiplayer-game multiplayer-table-game">
-      <section className="table responsive-table" aria-label="多人牌桌">
-        {(["top", "left", "right"] as const).map((position) => {
-          const logicalSeat = positions[position];
-          return (
-            <section
-              className={`seat ${position === "top" ? "north" : position === "left" ? "west" : "east"}`}
-              key={position}
-              aria-label={`${position} 座位`}
-            >
-              <strong>{displayName(logicalSeat)}</strong>
-              <span className="card-count seat-card-count">
-                {game.remainingCardCounts[logicalSeat]}
-              </span>
-              <PublicAction
-                action={recentActions.get(logicalSeat)}
-                highestPlay={game.highestPlay?.actor === logicalSeat ? game.highestPlay : undefined}
-              />
-            </section>
-          );
-        })}
-        <section className="table-info" aria-label="桌面信息">
-          <p>轮到：{displayName(game.current)}</p>
-          <p>
-            {game.highestPlay ? `${displayName(game.highestPlay.actor)}当前领出` : "等待牌局开始"}
-          </p>
-          <p className="table-status" role="status">
-            {notice}
-          </p>
-        </section>
-        <span className="seat-actions south-actions">
-          <PublicAction
-            action={recentActions.get(game.seat)}
-            highestPlay={game.highestPlay?.actor === game.seat ? game.highestPlay : undefined}
-          />
-        </span>
-        <section className="human-seat" aria-label="你的手牌">
-          <section aria-label="操作">
-            <button
-              type="button"
-              onClick={onPass}
-              disabled={
-                actionPending ||
-                !canAct ||
-                !game.legalActions?.some((action) => action.type === "pass")
-              }
-            >
-              过牌
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onPlay(selectedPlay?.type === "play" ? selectedPlay.cardIds : selectedCardIds)
-              }
-              disabled={actionPending || !canAct || !selectedPlay}
-            >
-              出牌
-            </button>
-          </section>
-          <p className="selected-play-status" aria-live="polite">
-            {!canAct
-              ? `等待${displayName(game.current)}出牌。`
-              : selectedCardIds.length === 0
-                ? "请选择要出的牌。"
-                : selectedPlay
-                  ? `已选择 ${selectedCardIds.length} 张牌，可以出牌。`
-                  : `已选择 ${selectedCardIds.length} 张牌；这不是当前可出的合法牌型。`}
-          </p>
-          <div className={`card-groups human-hand ${handLayout}`}>
-            {handGroups.map((group) => (
-              <span className="card-stack joined-card-stack" key={group.key}>
-                {group.cardIds.map((cardId, index) => {
-                  const card = cardsById.get(cardId);
-                  if (!card) return null;
-                  const compact = handLayout === "stacked" && index > 0;
-                  return (
-                    <button
-                      key={card.id}
-                      type="button"
-                      className={`hand-card${compact ? " compact-card" : ""}`}
-                      aria-label={`选择${formatCard(card)}`}
-                      aria-pressed={canAct && selectedCardIds.includes(card.id)}
-                      aria-disabled={!canAct}
-                      aria-describedby="multiplayer-hand-help"
-                      draggable
-                      onClick={() => toggleCard(card.id)}
-                      onDragStart={(event) => dragStart(event, card.id)}
-                      onDragEnd={() => setDraggingCardId(undefined)}
-                      onDragOver={(event) => event.preventDefault()}
-                      onDrop={(event) => dropOnCard(event, card.id)}
-                      onKeyDown={(event) => reorderWithKeyboard(event, card.id)}
-                    >
-                      <MultiplayerCardFace
-                        card={card}
-                        compact={compact}
-                        levelRank={game.levelRank}
-                      />
-                    </button>
-                  );
-                })}
-              </span>
-            ))}
-          </div>
-          <p className="human-seat-identity">
-            <strong className="human-seat-name">{displayName(game.seat)}</strong>
-            <span className="card-count seat-card-count">{game.hand.length}</span>
-          </p>
-        </section>
-        <p id="multiplayer-hand-help">
-          已按牌面自动整理。可拖拽牌到另一张牌前方理牌；也可按 Alt 加左右方向键移动当前牌。
-        </p>
-      </section>
-    </section>
-  );
-}
-
-function sameCards(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((cardId) => right.includes(cardId));
-}
-
-function PublicAction({
-  action,
-  highestPlay
-}: {
-  readonly action: ReturnType<typeof actionFromPublicEvent>;
-  readonly highestPlay?: NonNullable<GameProjection["highestPlay"]>;
-}) {
-  if (!action && !highestPlay) return null;
-  return (
-    <span className="public-action">
-      {highestPlay ? (
-        highestPlay.cards.map((card) => (
-          <MultiplayerCardFace
-            key={card.id}
-            card={card}
-            levelRank={undefined}
-            wildcardAs={highestPlay.wildcardAs[card.id]}
-          />
-        ))
-      ) : action?.type === "pass" ? (
-        <span className="pass-word">过</span>
-      ) : (
-        <span>已出</span>
-      )}
-    </span>
-  );
-}
-
-function MultiplayerCardFace({
-  card,
-  compact = false,
-  levelRank,
-  wildcardAs
-}: {
-  readonly card: Card;
-  readonly compact?: boolean;
-  readonly levelRank?: Card["rank"];
-  readonly wildcardAs?: { readonly rank: Card["rank"] };
-}) {
-  const suit = { spades: "♠", hearts: "♥", diamonds: "♦", clubs: "♣", joker: "" }[card.suit];
-  const rank =
-    card.rank === "small-joker" ? "小王" : card.rank === "big-joker" ? "大王" : card.rank;
-  return (
-    <span className={`card-face ${card.suit}${compact ? " compact" : ""}`}>
-      {card.rank === levelRank ? (
-        <span className="card-badge">{card.suit === "hearts" ? "配" : "级"}</span>
-      ) : null}
-      <span className="card-rank">{rank}</span>
-      <span className="card-suit">{suit}</span>
-      {wildcardAs ? <span className="wildcard-as">配{wildcardAs.rank}</span> : null}
-    </span>
   );
 }

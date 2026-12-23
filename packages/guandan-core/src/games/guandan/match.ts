@@ -22,6 +22,8 @@ export interface MatchLevels {
   readonly eastWest: Exclude<Rank, "small-joker" | "big-joker">;
 }
 
+export type MatchTeam = keyof MatchLevels;
+
 export interface TributeObligation {
   readonly from: Seat;
   readonly to: Seat;
@@ -35,7 +37,7 @@ export interface TributePlan {
   readonly obligations: readonly TributeObligation[];
 }
 
-function teamOf(seat: Seat): keyof MatchLevels {
+function teamOf(seat: Seat): MatchTeam {
   return seat === "north" || seat === "south" ? "northSouth" : "eastWest";
 }
 
@@ -69,6 +71,24 @@ export function levelsAfterRound(
         ? 2
         : 1;
   return { ...levels, [winnerTeam]: nextLevel(levels[winnerTeam], delta) };
+}
+
+/**
+ * 打 A 过关即赢得整场：打的是本方的 A，本队有人拿头游，且对家不是末游。
+ * `levelOwner` 是上一局的头游，本局打的就是他那一方的级；首局没有。
+ */
+export function winnerAfterRound(
+  levels: MatchLevels,
+  levelOwner: Seat | undefined,
+  finish: readonly Seat[],
+): MatchTeam | undefined {
+  if (!levelOwner || finish.length !== 4) return undefined;
+  const team = teamOf(finish[0]);
+  return team === teamOf(levelOwner) &&
+    levels[team] === "A" &&
+    teamOf(finish[3]) !== team
+    ? team
+    : undefined;
 }
 
 function value(card: Card, level: MatchLevels[keyof MatchLevels]): number {

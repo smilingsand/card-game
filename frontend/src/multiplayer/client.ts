@@ -1,4 +1,4 @@
-import type { Card, Event, Seat, TableStrategyProfile, TurnAction } from "@card-game/guandan-core";
+import type { Card, Seat, TableStrategyProfile } from "@card-game/guandan-core";
 
 export const MULTIPLAYER_PROTOCOL_VERSION = "p3-ws-v1";
 const HEARTBEAT_INTERVAL_MS = 10_000;
@@ -17,6 +17,13 @@ export interface RoomProjection {
   readonly roomId: string;
   readonly phase: "lobby" | "started";
   readonly seats: readonly RoomSeatProjection[];
+  /** 本人坐哪，由服务端告知；大厅里不能靠“谁是房主”去猜。 */
+  readonly viewerSeat?: Seat;
+}
+
+interface RoomResponse {
+  readonly room: RoomProjection;
+  readonly viewerSeat?: Seat;
 }
 
 export interface GameProjection {
@@ -38,6 +45,8 @@ export interface GameProjection {
     readonly previousFinish?: readonly Seat[];
     readonly tributeSummary: readonly string[];
     readonly tributeHint: string;
+    /** 打过 A、赢得整场的一方；只在整场结束后出现。 */
+    readonly winner?: "northSouth" | "eastWest";
   };
   /** 仅在本人需要完成进贡或还贡时出现的权威可选实体牌。 */
   readonly tributeAction?: {
@@ -48,8 +57,6 @@ export interface GameProjection {
   readonly leader?: Seat;
   readonly passes?: readonly Seat[];
   readonly finished?: readonly Seat[];
-  /** 仅供尚未删除的 LegacyGameView 兼容；活跃多人牌桌不使用它。 */
-  readonly publicEvents?: readonly Event[];
   readonly publicActions?: readonly {
     readonly actor: Seat;
     readonly type: "play" | "pass";
@@ -71,8 +78,10 @@ export interface GameProjection {
     /** 由权威规则引擎确定的公开牌型名称，例如“单张”或“对子”。 */
     readonly patternLabel?: string;
   };
-  /** Present only for the authenticated viewer while it is their turn. */
-  readonly legalActions?: readonly TurnAction[];
+  /** 轮到本人且可以过牌。出的牌是否合法由服务端判定，不再下发全部合法出牌。 */
+  readonly canPass?: boolean;
+  /** 还没交贡牌或还贡牌的座位；存在时所有人都要等，不能出牌。 */
+  readonly tributeWaitingSeats?: readonly Seat[];
   /** 服务端用机器人同款策略给本人的出牌建议；空数组表示建议过牌。 */
   readonly hintCardIds?: readonly string[];
 }
@@ -131,6 +140,12 @@ export interface MultiplayerClient {
 }
 
 type FetchLike = typeof fetch;
+
+function roomFrom(response: RoomResponse): RoomProjection {
+  return response.viewerSeat
+    ? { ...response.room, viewerSeat: response.viewerSeat }
+    : response.room;
+}
 
 function apiOrigin(): string {
   return import.meta.env.VITE_MULTIPLAYER_API_ORIGIN?.replace(/\/$/u, "") ?? "";
@@ -192,49 +207,35 @@ export function createHttpMultiplayerClient(fetchImpl: FetchLike = fetch): Multi
       await post("/v1/session", {});
     },
     async createRoom(input) {
-      const result = await post<{ readonly room: RoomProjection; readonly inviteCode: string }>(
-        "/v1/rooms",
-        input
-      );
-      return result;
+      const result = await post<RoomResponse & { readonly inviteCode: string }>("/v1/rooms", input);
+      return { room: roomFrom(result), inviteCode: result.inviteCode };
     },
     async joinRoom(input) {
       const { roomId, ...body } = input;
-      return post<{ readonly room: RoomProjection }>(`/v1/rooms/${roomId}/join`, body);
+      return { room: roomFrom(await post<RoomResponse>(`/v1/rooms/${roomId}/join`, body)) };
     },
     async getRoom(roomId) {
-      const result = await request<{ readonly room: RoomProjection }>(`/v1/rooms/${roomId}/view`);
-      return result.room;
+      return roomFrom(await request<RoomResponse>(`/v1/rooms/${roomId}/view`));
     },
     async ready(roomId) {
-      const result = await post<{ readonly room: RoomProjection }>(`/v1/rooms/${roomId}/ready`, {});
-      return result.room;
+      return roomFrom(await post<RoomResponse>(`/v1/rooms/${roomId}/ready`, {}));
     },
     async start(roomId) {
-      const result = await post<{ readonly room: RoomProjection }>(`/v1/rooms/${roomId}/start`, {});
-      return result.room;
+      return roomFrom(await post<RoomResponse>(`/v1/rooms/${roomId}/start`, {}));
     },
     async closeRoom(roomId) {
       await post(`/v1/rooms/${roomId}/close`, {});
     },
     async leaveRoom(roomId) {
-      await post(`/v1/rooms/${roomId}/presence`, { connected: false });
+      await post(`/v1/rooms/${roomId}/leave`, {});
     },
     async restartMatch(input) {
       const { roomId, ...body } = input;
-      const result = await post<{ readonly room: RoomProjection }>(
-        `/v1/rooms/${roomId}/restart-match`,
-        body
-      );
-      return result.room;
+      return roomFrom(await post<RoomResponse>(`/v1/rooms/${roomId}/restart-match`, body));
     },
     async restartRound(input) {
       const { roomId, ...body } = input;
-      const result = await post<{ readonly room: RoomProjection }>(
-        `/v1/rooms/${roomId}/restart-round`,
-        body
-      );
-      return result.room;
+      return roomFrom(await post<RoomResponse>(`/v1/rooms/${roomId}/restart-round`, body));
     },
     async getGameView(roomId) {
       return request<GameProjection>(`/v1/rooms/${roomId}/game-view`);
@@ -268,7 +269,10 @@ export function createHttpMultiplayerClient(fetchImpl: FetchLike = fetch): Multi
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       const socket = new WebSocket(url);
       let heartbeat: number | undefined;
+      // 主动断开后，旧连接晚到的事件不能再影响已经建立的新连接。
+      let disposed = false;
       socket.addEventListener("open", () => {
+        if (disposed) return;
         input.onStatus("connected");
         socket.send(
           JSON.stringify({
@@ -291,6 +295,7 @@ export function createHttpMultiplayerClient(fetchImpl: FetchLike = fetch): Multi
         }, HEARTBEAT_INTERVAL_MS);
       });
       socket.addEventListener("message", (event) => {
+        if (disposed) return;
         try {
           const message = JSON.parse(String(event.data)) as {
             readonly type?: string;
@@ -309,14 +314,18 @@ export function createHttpMultiplayerClient(fetchImpl: FetchLike = fetch): Multi
       });
       socket.addEventListener("close", (event) => {
         if (heartbeat !== undefined) window.clearInterval(heartbeat);
+        if (disposed) return;
         if (event.code === 1000 && event.reason === "room closed") {
           input.onRoomClosed?.();
           return;
         }
         input.onStatus("disconnected");
       });
-      socket.addEventListener("error", () => input.onStatus("error"));
+      socket.addEventListener("error", () => {
+        if (!disposed) input.onStatus("error");
+      });
       return () => {
+        disposed = true;
         if (heartbeat !== undefined) window.clearInterval(heartbeat);
         socket.close(1000);
       };

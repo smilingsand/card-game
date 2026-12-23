@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
@@ -37,9 +37,10 @@ test("共享核心保持纯 TypeScript，后台不回导前端源码", () => {
     "utf8",
   );
 
+  // 前端曾经的规则副本目录已删除，不应再出现。
   expect(
-    sourceFiles(join(repositoryRoot, "frontend", "src", "games", "guandan")),
-  ).toEqual([]);
+    existsSync(join(repositoryRoot, "frontend", "src", "games", "guandan")),
+  ).toBe(false);
   expect(core).not.toMatch(/from\s+["'][^"']*(react|vite|cloudflare|node:)/);
   expect(coreTsconfig).not.toContain('"DOM"');
   expect(backend).not.toMatch(/from\s+["'][^"']*frontend\/src/);

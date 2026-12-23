@@ -23,32 +23,7 @@ const game: GameProjection = {
   ],
   current: "south",
   leader: "south",
-  remainingCardCounts: { south: 4, east: 27, north: 27, west: 27 },
-  legalActions: [
-    {
-      type: "play",
-      actor: "south",
-      cardIds: ["nine-spade", "nine-heart"],
-      interpretation: {
-        type: "pair",
-        cardIds: ["nine-spade", "nine-heart"],
-        wildcardAs: {},
-        comparisonKey: [9]
-      }
-    },
-    {
-      type: "play",
-      actor: "south",
-      cardIds: ["king-spade", "king-heart"],
-      interpretation: {
-        type: "pair",
-        cardIds: ["king-spade", "king-heart"],
-        wildcardAs: {},
-        comparisonKey: [13]
-      }
-    }
-  ],
-  publicEvents: []
+  remainingCardCounts: { south: 4, east: 27, north: 27, west: 27 }
 };
 
 function renderTable(onPlay = vi.fn(), actionPending = false) {
@@ -96,6 +71,56 @@ describe("共享多人牌桌适配器", () => {
 
   it("服务端没有给出建议时不能点提示", () => {
     expect(renderHint(undefined)).toBeDisabled();
+  });
+
+  const matchOver = (viewer: "south" | "east"): GameProjection => ({
+    ...game,
+    seat: viewer,
+    hand: [],
+    current: viewer,
+    finished: ["south", "east", "north", "west"],
+    remainingCardCounts: { south: 0, east: 0, north: 0, west: 5 },
+    match: {
+      roundNumber: 6,
+      levels: { northSouth: "A", eastWest: "9" },
+      activeLevelTeam: "northSouth",
+      previousFinish: ["north", "south", "east", "west"],
+      tributeSummary: [],
+      tributeHint: "整场比赛结束。",
+      winner: "northSouth"
+    }
+  });
+  const renderMatchOver = (viewer: "south" | "east", onRestartMatch?: () => void) =>
+    render(
+      <MultiplayerTable
+        game={matchOver(viewer)}
+        seats={seats}
+        handLayout="stacked"
+        actionPending={false}
+        notice=""
+        onPlay={vi.fn()}
+        onPass={vi.fn()}
+        onRestartMatch={onRestartMatch}
+      />
+    );
+
+  it("打过 A 后房主看到我方获胜，并能重新开赛", () => {
+    const onRestartMatch = vi.fn();
+    renderMatchOver("south", onRestartMatch);
+    const result = screen.getByLabelText("整场结果");
+    expect(result).toHaveTextContent("我方打过 A，赢得整场！");
+    expect(screen.queryByLabelText("你的手牌")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("桌面信息")).toHaveTextContent("整场比赛结束。");
+    fireEvent.click(within(result).getByRole("button", { name: "重新开赛" }));
+    expect(onRestartMatch).toHaveBeenCalledOnce();
+  });
+
+  it("打过 A 后，另一方的非房主看到对方获胜，并等待房主重新开赛", () => {
+    renderMatchOver("east");
+    const result = screen.getByLabelText("整场结果");
+    expect(result).toHaveTextContent("对方打过 A，赢得整场。");
+    expect(result).toHaveTextContent("等待房主重新开赛。");
+    expect(within(result).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("清墩前短暂显示最后三家不要，并在结束后恢复领出操作", () => {
@@ -226,11 +251,11 @@ describe("共享多人牌桌适配器", () => {
     expect(onPlay).not.toHaveBeenCalled();
   });
 
-  it("领出时不把不完整的候选 legalActions 当作本地禁止出牌的规则裁决", () => {
+  it("选中的牌一律交给服务端判定，本地不裁决牌型", () => {
     const onPlay = vi.fn();
     render(
       <MultiplayerTable
-        game={{ ...game, legalActions: [] }}
+        game={game}
         seats={seats}
         handLayout="stacked"
         actionPending={false}
@@ -243,6 +268,39 @@ describe("共享多人牌桌适配器", () => {
     expect(screen.getByRole("button", { name: "出牌" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "出牌" }));
     expect(onPlay).toHaveBeenCalledWith(["nine-spade"]);
+  });
+
+  const renderWith = (changes: Partial<GameProjection>) => {
+    render(
+      <MultiplayerTable
+        game={{ ...game, ...changes }}
+        seats={seats}
+        handLayout="stacked"
+        actionPending={false}
+        notice=""
+        onPlay={vi.fn()}
+        onPass={vi.fn()}
+      />
+    );
+  };
+
+  it("能不能过牌由服务端告知", () => {
+    renderWith({ canPass: false });
+    expect(screen.getByRole("button", { name: "过牌" })).toBeDisabled();
+  });
+
+  it("服务端允许过牌时可以过牌", () => {
+    renderWith({ canPass: true });
+    expect(screen.getByRole("button", { name: "过牌" })).toBeEnabled();
+  });
+
+  it("别人还没进贡或还贡时说明在等谁，并且不能出牌", () => {
+    renderWith({ canPass: false, tributeWaitingSeats: ["east", "north"] });
+    expect(screen.getAllByText(/等待东、机器人A进贡或还贡/).length).toBeGreaterThan(0);
+    // 谁先出牌要等贡牌交完才定。
+    expect(screen.queryByText(/领出。/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "选择♠9" }));
+    expect(screen.getByRole("button", { name: "出牌" })).toBeDisabled();
   });
 
   it("renders every public action in the active trick and names only the highest play", () => {

@@ -388,6 +388,21 @@ button:disabled {
   transform: translateX(-50%);
 }
 
+/* 明牌时北家的手牌占用了上面那块位置：出的牌改放在手牌下方，否则会盖住手牌；
+   剩余张数移到名字旁边，矮屏幕上才不会压到中间的提示。 */
+.show-all-hands .north {
+  grid-template-columns: auto auto;
+  justify-content: center;
+}
+.show-all-hands .north > .revealed-hand,
+.show-all-hands .north > .seat-actions {
+  grid-column: 1 / -1;
+}
+.show-all-hands .north .seat-actions {
+  position: static;
+  transform: none;
+}
+
 .revealed-hand .card-face {
   --card-width: 1.45rem;
   --card-height: 2rem;
@@ -555,6 +570,106 @@ button:disabled {
   outline: 3px solid #2868dd;
   outline-offset: 2px;
 }
+.rules-dialog {
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 0;
+  border-radius: 1rem;
+  color: #10263b;
+  background: #fff;
+}
+.rules-dialog::backdrop {
+  background: rgba(16, 38, 59, 0.55);
+}
+.rules-content {
+  padding: 1.25rem 1.5rem 0;
+}
+.rules-content h2 {
+  margin: 0 0 0.75rem;
+}
+.rules-content dl {
+  margin: 0;
+}
+.rules-content dl > div {
+  display: grid;
+  grid-template-columns: 6rem 1fr;
+  gap: 0.75rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid #d5e4ea;
+  line-height: 1.6;
+}
+.rules-content dt {
+  font-weight: 700;
+}
+.rules-content dd {
+  margin: 0;
+}
+/* 内容再长，关闭按钮也始终看得到。 */
+.rules-content footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 0;
+  border-top: 1px solid #d5e4ea;
+  background: #fff;
+}
+.rules-content button {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.55rem 1.6rem;
+  color: #fff;
+  background: #1b5778;
+}
+@media (max-width: 480px) {
+  .rules-content {
+    padding: 1rem 1rem 0;
+  }
+  .rules-content dl > div {
+    grid-template-columns: 1fr;
+    gap: 0.15rem;
+  }
+}
+
+/* 整场结束后取代手牌区，不遮住桌面上最后几手牌。 */
+.match-result {
+  position: absolute;
+  right: 0;
+  bottom: 6rem;
+  left: 0;
+  display: grid;
+  gap: 0.9rem;
+  justify-items: center;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 1.1rem 2rem;
+  border: 2px solid #78828a;
+  border-radius: 1rem;
+  color: #fff;
+  background: rgba(16, 65, 91, 0.92);
+  font-size: 1.35rem;
+  text-align: center;
+}
+.match-result.won {
+  border-color: #f2bf2e;
+}
+.match-result p {
+  margin: 0;
+  font-size: 1rem;
+}
+.match-result button {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.55rem 1.6rem;
+  color: #fff;
+  background: #2868dd;
+  box-shadow: inset 0 -3px rgba(0, 0, 0, 0.25);
+  font-size: 1rem;
+}
 #hand-arrangement-help {
   position: absolute;
   right: 0;
@@ -575,6 +690,7 @@ button:disabled {
 }
 
 @media (max-width: 720px) {
+  .north .seat-actions,
   .east .seat-actions,
   .west .seat-actions {
     position: static;
@@ -607,6 +723,7 @@ button:disabled {
   .responsive-table > .seat,
   .responsive-table > .table-info,
   .responsive-table > .south-actions,
+  .responsive-table > .match-result,
   .responsive-table > .human-seat {
     position: static;
     transform: none;
@@ -634,6 +751,11 @@ button:disabled {
   .responsive-table > .south-actions {
     grid-area: south-actions;
     margin: 0.35rem 0;
+  }
+  .responsive-table > .match-result {
+    grid-area: human;
+    justify-self: center;
+    margin: 0.6rem 0;
   }
   .responsive-table > .human-seat {
     grid-area: human;
@@ -695,8 +817,11 @@ button:disabled {
   .human-footer {
     flex-wrap: wrap;
   }
+  /* 窄屏必须换行，否则会把整页撑宽，出现左右滑动。 */
   #hand-arrangement-help {
-    flex: 1 1 13rem;
+    top: calc(100% + 10px);
+    bottom: auto;
+    white-space: normal;
   }
   .human-hand.flat .card-face {
     width: clamp(1.7rem, 10vw, 2.15rem);
@@ -748,10 +873,15 @@ button:disabled {
     border-width: 10px;
     border-radius: 1.2rem;
   }
+  .north .seat-actions {
+    position: static;
+    transform: none;
+  }
   .responsive-table > .match-scoreboard,
   .responsive-table > .seat,
   .responsive-table > .table-info,
   .responsive-table > .south-actions,
+  .responsive-table > .match-result,
   .responsive-table > .human-seat {
     position: static;
     transform: none;
@@ -780,6 +910,11 @@ button:disabled {
   .responsive-table > .south-actions {
     grid-area: south-actions;
     margin: 0.2rem 0;
+  }
+  .responsive-table > .match-result {
+    grid-area: human;
+    justify-self: center;
+    margin: 0.6rem 0;
   }
   .responsive-table > .human-seat {
     grid-area: human;

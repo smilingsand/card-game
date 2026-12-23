@@ -5,8 +5,7 @@ import {
   moveHumanDisplayCard,
   reconcileHumanDisplayOrder,
   type Card,
-  type Seat,
-  type TurnAction
+  type Seat
 } from "@card-game/guandan-core";
 import {
   createDisplayPositions,
@@ -18,10 +17,6 @@ import {
 } from "../components/table/table-contract";
 import { useCardSelection } from "../components/table/useCardSelection";
 import type { GameProjection, RoomProjection } from "./client";
-
-function sameCardIds(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((cardId) => right.includes(cardId));
-}
 
 function playerNames(seats: RoomProjection["seats"]): Record<Seat, string> {
   const bots = seats.filter((seat) => seat.controller === "bot");
@@ -65,6 +60,8 @@ export interface MultiplayerTableAdapter {
   readonly canAct: boolean;
   readonly isTrickCompletionVisible: boolean;
   readonly selectionStatus: string;
+  /** 正在等谁进贡或还贡；不在贡牌阶段时为空。 */
+  readonly tributeWaiting: string | undefined;
 }
 
 export function useMultiplayerTableAdapter({
@@ -74,8 +71,7 @@ export function useMultiplayerTableAdapter({
   isActionPending,
   onSubmitPlay,
   onSubmitPass,
-  onChangeLayout,
-  onRefreshLegalActions
+  onChangeLayout
 }: {
   readonly game: GameProjection;
   readonly seats: RoomProjection["seats"];
@@ -84,7 +80,6 @@ export function useMultiplayerTableAdapter({
   readonly onSubmitPlay: (cardIds: readonly string[]) => void;
   readonly onSubmitPass: () => void;
   readonly onChangeLayout: (layout: "stacked" | "flat") => void;
-  readonly onRefreshLegalActions?: () => Promise<void>;
 }): MultiplayerTableAdapter {
   const handIds = useMemo(() => game.hand.map((card) => card.id), [game.hand]);
   const { selectedCardIds, clearSelection, toggleCard } = useCardSelection(handIds);
@@ -93,7 +88,6 @@ export function useMultiplayerTableAdapter({
   const turnKey = `${game.gameId ?? "current"}:${game.eventSequence}`;
   const [passHintKey, setPassHintKey] = useState<string>();
   const draggingCardId = useRef<string | undefined>(undefined);
-  const staleSelection = useRef<string | undefined>(undefined);
   const tributeAction = game.tributeAction;
   const isTributePending = tributeAction !== undefined;
   const completedTrickKey = game.completedTrickActions?.length
@@ -118,7 +112,12 @@ export function useMultiplayerTableAdapter({
     return () => window.clearTimeout(timer);
   }, [completedTrickKey]);
   const isTrickCompletionVisible = completedTrickActions !== undefined;
-  const canAct = game.current === game.seat && !isTributePending && !isTrickCompletionVisible;
+  const canAct =
+    game.current === game.seat &&
+    !game.match?.winner &&
+    !isTributePending &&
+    !game.tributeWaitingSeats?.length &&
+    !isTrickCompletionVisible;
   const canSelect = canAct || isTributePending;
   const cardsById = useMemo(() => new Map(game.hand.map((card) => [card.id, card])), [game.hand]);
   const orderedIds = useMemo(
@@ -136,11 +135,7 @@ export function useMultiplayerTableAdapter({
         .filter((card): card is Card => !!card)
     }));
   }, [cardsById, displayOrder, game.levelRank, orderedIds]);
-  const selectedPlay = game.legalActions?.find(
-    (action): action is Extract<TurnAction, { readonly type: "play" }> =>
-      action.type === "play" && sameCardIds(action.cardIds, selectedCardIds)
-  );
-  const canPass = canAct && game.legalActions?.some((action) => action.type === "pass") === true;
+  const canPass = canAct && game.canPass === true;
 
   useEffect(() => {
     if (!canSelect) clearSelection();
@@ -148,21 +143,6 @@ export function useMultiplayerTableAdapter({
   // Authority keeps the same game ID and physical card IDs for the whole match.
   // A fresh deal must not inherit the player's visual ordering from the prior round.
   useEffect(() => setDisplayOrder(undefined), [game.gameId, game.match?.roundNumber]);
-  useEffect(() => {
-    if (
-      !onRefreshLegalActions ||
-      !canAct ||
-      game.current !== game.leader ||
-      selectedCardIds.length !== 1 ||
-      selectedPlay
-    )
-      return;
-    const key = `${game.gameId ?? "current"}:${game.eventSequence}:${selectedCardIds[0]}`;
-    if (staleSelection.current === key) return;
-    staleSelection.current = key;
-    void onRefreshLegalActions();
-  }, [canAct, game, onRefreshLegalActions, selectedCardIds, selectedPlay]);
-
   const publicActions = useMemo(() => {
     const mapped = (completedTrickActions ?? game.publicActions)?.map(publicAction) ?? [];
     return Object.fromEntries(
@@ -192,9 +172,7 @@ export function useMultiplayerTableAdapter({
       if (canSelect && !isActionPending) toggleCard(cardId, true);
     },
     onPlay: (cardIds) => {
-      // `legalActions` is an Authority-projected candidate catalogue, not a
-      // complete local rule oracle for every physical selection. Forward the
-      // user's exact IDs and let Authority perform the sole legality decision.
+      // 原样提交所选实体牌，是否合法只由服务端判定。
       if (!isActionPending && canAct && cardIds.length > 0) onSubmitPlay(cardIds);
     },
     onPass: () => {
@@ -236,9 +214,15 @@ export function useMultiplayerTableAdapter({
     gamePhase: game.finished?.length === 4 ? "completed" : "playing",
     handLayout
   };
+  const tributeWaiting = game.tributeWaitingSeats?.length
+    ? `等待${game.tributeWaitingSeats
+        .map((seat) => (seat === game.seat ? "你" : model.playerNames[seat]))
+        .join("、")}进贡或还贡。`
+    : undefined;
   return {
     model,
     callbacks,
+    tributeWaiting,
     handDrag: {
       onTouchEnd: () => undefined,
       onDragStart: (event, cardId) => {
@@ -275,12 +259,14 @@ export function useMultiplayerTableAdapter({
         : `已选择 ${selectedCardIds.length} 张牌，确认后提交给服务端。`
       : isTrickCompletionVisible
         ? "本墩全员不要，正在结墩。"
-        : !canAct
-          ? `等待${model.playerNames[game.current]}出牌。`
-          : selectedCardIds.length === 0
-            ? passHintKey === turnKey
-              ? "提示：建议过牌。"
-              : "请选择要出的牌。"
-            : `已选择 ${selectedCardIds.length} 张牌，可以提交给服务端判定。`
+        : tributeWaiting
+          ? tributeWaiting
+          : !canAct
+            ? `等待${model.playerNames[game.current]}出牌。`
+            : selectedCardIds.length === 0
+              ? passHintKey === turnKey
+                ? "提示：建议过牌。"
+                : "请选择要出的牌。"
+              : `已选择 ${selectedCardIds.length} 张牌，可以提交给服务端判定。`
   };
 }

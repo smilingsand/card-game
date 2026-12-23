@@ -6,11 +6,17 @@ import { latestRecentActionLayerBySeat, latestRecentActionsBySeat } from "@card-
 import type { StorageBoundary } from "@card-game/guandan-core";
 import {
   applyTableSessionAction,
+  chooseTableBotAction,
   createTableSession,
   getSouthTributeChoices,
+  matchWinner,
   prepareNextTableSession,
   serializeTableSession,
-  type TableSave
+  TABLE_RULES_VERSION,
+  type MatchTeam,
+  type Seat,
+  type TableSave,
+  type TableSession
 } from "@card-game/guandan-core";
 import { getLegalSingleActions } from "@card-game/guandan-core";
 
@@ -33,6 +39,38 @@ function memoryStorage(
       this.cleared = true;
     }
   };
+}
+
+/** 整场只差最后一手、且这一手由机器人出的真实牌局。 */
+function oneBotPlayBeforeMatchEnd(team: MatchTeam): TableSession {
+  const head: readonly Seat[] =
+    team === "northSouth" ? ["north", "south", "west", "east"] : ["east", "west", "north", "south"];
+  for (let seed = 1; seed < 60; seed += 1) {
+    let session = createTableSession(seed);
+    // 2 → 5 → 8 → J → A：前四局直接给名次，第五局真打。
+    for (let round = 0; round < 4; round += 1)
+      session = prepareNextTableSession(
+        {
+          ...session,
+          game: {
+            ...session.game,
+            state: { ...session.game.state, completed: true, finished: head }
+          },
+          match: { ...session.match, currentFinish: head }
+        },
+        []
+      );
+    while (!session.game.state.completed) {
+      const before = session;
+      const action = chooseTableBotAction(session.game);
+      if (!action) throw new Error("expected a bot action");
+      const result = applyTableSessionAction(session, action);
+      if (!result.ok) throw new Error(result.code);
+      session = result.session;
+      if (matchWinner(session) === team && action.actor !== "south") return before;
+    }
+  }
+  throw new Error("expected a decisive round");
 }
 
 describe("App", () => {
@@ -111,7 +149,7 @@ describe("App", () => {
   it("牌桌展示当前策略的名称", async () => {
     render(<App initialMode="solo" storage={memoryStorage()} />);
     await waitFor(() =>
-      expect(screen.getByLabelText("机器人策略")).toHaveTextContent("牌友 tactical-v1")
+      expect(screen.getByLabelText("机器人策略")).toHaveTextContent("（策略：tactical-v1）")
     );
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("机器人决策耗时")).not.toBeInTheDocument();
@@ -315,6 +353,34 @@ describe("App", () => {
     expect(scoreTokens[1]).toHaveClass("inactive");
   });
 
+  it.each([
+    ["我方", "northSouth", "我方打过 A，赢得整场！"],
+    ["对方", "eastWest", "对方打过 A，赢得整场。"]
+  ] as const)(
+    "%s打过 A 后宣布整场结果，不再发下一局，重新开赛从 2 开始",
+    async (_, team, announcement) => {
+      const storage = memoryStorage(serializeTableSession(oneBotPlayBeforeMatchEnd(team)));
+      render(<App initialMode="solo" storage={storage} />);
+
+      const result = await screen.findByLabelText("整场结果", undefined, { timeout: 4000 });
+      expect(result).toHaveTextContent(announcement);
+      expect(screen.getByLabelText("本局结算与下一局提示")).toHaveTextContent("整场比赛结束。");
+      expect(screen.getByRole("button", { name: "重开本局" })).toBeDisabled();
+      expect(screen.queryByLabelText("你的手牌")).not.toBeInTheDocument();
+      // 给“准备下一局”留出时间：结果必须一直停在这里。
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(result).toBeInTheDocument();
+
+      fireEvent.click(within(result).getByRole("button", { name: "重新开赛" }));
+      expect(screen.queryByLabelText("整场结果")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("赛局记分与贡牌")).toHaveTextContent("我方2对方2");
+      expect(
+        within(screen.getByLabelText("你的手牌")).getAllByRole("button", { name: /^选择/ })
+      ).toHaveLength(27);
+    },
+    20_000
+  );
+
   it("连续赛局的南家进贡阶段只允许选择贡牌并手动确认", async () => {
     const initial = createTableSession(91);
     const completed = {
@@ -355,6 +421,21 @@ describe("App", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "确认进贡" })).not.toBeInTheDocument()
     );
+  });
+
+  it("“规则”按钮直接显示规则内容，关闭后回到牌桌", async () => {
+    render(<App initialMode="solo" storage={memoryStorage()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "提示" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "规则" }));
+    const rules = screen.getByRole("dialog", { name: "规则" });
+    for (const topic of ["牌型", "大小", "逢人配", "炸弹大小", "升级", "进贡、还贡", "过 A"])
+      expect(within(rules).getByText(topic, { selector: "dt" })).toBeInTheDocument();
+    expect(rules).toHaveTextContent(TABLE_RULES_VERSION);
+    expect(rules).not.toHaveTextContent("docs/");
+
+    fireEvent.click(within(rules).getByRole("button", { name: "关闭" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("你的手牌")).toBeInTheDocument();
   });
 
   it("提示和出牌仍通过规则入口提交", async () => {

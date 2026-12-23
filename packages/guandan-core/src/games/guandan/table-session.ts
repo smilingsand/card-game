@@ -24,7 +24,9 @@ import {
   createTributePlan,
   levelForLeader,
   levelsAfterRound,
+  winnerAfterRound,
   type MatchLevels,
+  type MatchTeam,
   type TributePlan,
 } from "./match";
 import {
@@ -39,6 +41,20 @@ import type { StrategyMatchContext } from "./bot-view";
 export const TABLE_RULES_VERSION = GUANDAN_CORE_RULES_VERSION;
 export const TABLE_SAVE_SCHEMA_VERSION = 4;
 export type TableSeed = number | SecureSeed;
+
+/** 由真人控制的座位；单机只有一个，多人房间可有一到四个。 */
+export type HumanSeats =
+  | import("../../platform/types").Seat
+  | readonly import("../../platform/types").Seat[];
+
+function isHumanSeat(
+  humanSeats: HumanSeats,
+  seat: import("../../platform/types").Seat,
+): boolean {
+  return typeof humanSeats === "string"
+    ? humanSeats === seat
+    : humanSeats.includes(seat);
+}
 
 export type TributePhase = "ready" | "awaiting-tribute" | "awaiting-return";
 
@@ -350,6 +366,17 @@ export function setHumanDisplayOrder(
   return { ...session, humanDisplayOrder: [...humanDisplayOrder] };
 }
 
+/** 整场的胜方；整场还没结束时为空。由已有的等级和名次算出，不另存。 */
+export function matchWinner(session: TableSession): MatchTeam | undefined {
+  const { levels, previousFinish, currentFinish } = session.match;
+  if (!session.game.state.completed || !currentFinish) return undefined;
+  return winnerAfterRound(levels, previousFinish?.[0], currentFinish);
+}
+
+function assertMatchContinues(session: TableSession): void {
+  if (matchWinner(session)) throw new TableSaveError("match is over");
+}
+
 function nextRoundSeed(seed: TableSeed, roundNumber: number): TableSeed {
   if (typeof seed !== "number") return deriveSecureSeed(seed, roundNumber);
   return (Math.imul(seed ^ roundNumber, 1_103_515_245) + 12_345) >>> 0;
@@ -461,9 +488,23 @@ function returnValue(
   );
 }
 
+/** 机器人还贡：不大于 10 的牌里最小的一张。 */
+function lowestReturnCard(
+  hand: readonly import("../../platform/types").Card[],
+  levelRank: MatchSessionState["levelRank"],
+): import("../../platform/types").Card | undefined {
+  return [...hand]
+    .filter((card) => canReturnTributeCard(card, levelRank))
+    .sort(
+      (a, b) =>
+        returnValue(a, levelRank) - returnValue(b, levelRank) ||
+        a.id.localeCompare(b.id),
+    )[0];
+}
+
 function advanceAutomatedTribute(
   session: TableSession,
-  humanSeat: import("../../platform/types").Seat,
+  humanSeats: HumanSeats,
 ): TableSession {
   let match = session.match;
   if (match.tributePhase === "ready") return session;
@@ -472,7 +513,7 @@ function advanceAutomatedTribute(
     const submittedTributes = [...match.submittedTributes];
     for (const obligation of match.tributePlan.obligations) {
       if (
-        obligation.from !== humanSeat &&
+        !isHumanSeat(humanSeats, obligation.from) &&
         !submittedTributes.includes(obligation.cardId)
       )
         submittedTributes.push(obligation.cardId);
@@ -490,19 +531,13 @@ function advanceAutomatedTribute(
     const submittedReturns = [...match.submittedReturns];
     for (const obligation of match.tributePlan.obligations) {
       if (
-        obligation.to === humanSeat ||
+        isHumanSeat(humanSeats, obligation.to) ||
         submittedReturns.some(
           (item) => item.from === obligation.to && item.to === obligation.from,
         )
       )
         continue;
-      const choice = [...hands[obligation.to]]
-        .filter((card) => canReturnTributeCard(card, match.levelRank))
-        .sort(
-          (a, b) =>
-            returnValue(a, match.levelRank) - returnValue(b, match.levelRank) ||
-            a.id.localeCompare(b.id),
-        )[0];
+      const choice = lowestReturnCard(hands[obligation.to], match.levelRank);
       if (!choice)
         throw new TableSaveError("recipient has no legal return card");
       submittedReturns.push({
@@ -591,11 +626,15 @@ export function submitSouthTribute(
   return submitTribute(session, "south", cardId);
 }
 
-/** Records the human-controlled seat's tribute, then resolves all bot exchanges. */
+/**
+ * Records one human-controlled seat's tribute, then resolves all bot exchanges.
+ * 房间里还有其他真人时必须传入全部真人座位，否则会替他们自动选牌。
+ */
 export function submitTribute(
   session: TableSession,
   seat: import("../../platform/types").Seat,
   cardId: string,
+  humanSeats: HumanSeats = seat,
 ): TableSession {
   const obligation = session.match.tributePlan.obligations.find(
     (item) => item.from === seat,
@@ -614,7 +653,7 @@ export function submitTribute(
       tributePlan,
       submittedTributes: [...session.match.submittedTributes, cardId],
     }),
-    seat,
+    humanSeats,
   );
 }
 
@@ -654,11 +693,12 @@ export function submitSouthReturn(
   return submitReturn(session, "south", cardId);
 }
 
-/** Records the human-controlled seat's return, then resolves all bot exchanges. */
+/** Records one human-controlled seat's return, then resolves all bot exchanges. */
 export function submitReturn(
   session: TableSession,
   seat: import("../../platform/types").Seat,
   cardId: string,
+  humanSeats: HumanSeats = seat,
 ): TableSession {
   const obligation = session.match.tributePlan.obligations.find(
     (item) => item.to === seat,
@@ -673,8 +713,40 @@ export function submitReturn(
         { from: seat, to: obligation.from, cardId },
       ],
     }),
-    seat,
+    humanSeats,
   );
+}
+
+/** 当前这一步还没交出贡牌或还贡牌的座位；为空表示可以正常出牌。 */
+export function pendingTributeSeats(
+  session: TableSession,
+): readonly import("../../platform/types").Seat[] {
+  return (["south", "east", "north", "west"] as const).filter(
+    (seat) =>
+      getTributeChoices(session, seat).length > 0 ||
+      getReturnChoices(session, seat).length > 0,
+  );
+}
+
+/** 真人掉线时由机器人代选的贡牌或还贡牌，选法与机器人自己进贡、还贡相同。 */
+export function automatedTributeChoice(
+  session: TableSession,
+  seat: import("../../platform/types").Seat,
+):
+  { readonly kind: "tribute" | "return"; readonly cardId: string } | undefined {
+  if (getTributeChoices(session, seat).length > 0) {
+    // 进贡计划里已按规则为每家定好默认的一张，机器人交的就是它。
+    const planned = session.match.tributePlan.obligations.find(
+      (item) => item.from === seat,
+    );
+    return planned && { kind: "tribute", cardId: planned.cardId };
+  }
+  if (getReturnChoices(session, seat).length === 0) return undefined;
+  const card = lowestReturnCard(
+    cardsForHands(session.game)[seat],
+    session.match.levelRank,
+  );
+  return card && { kind: "return", cardId: card.id };
 }
 
 /**
@@ -683,12 +755,12 @@ export function submitReturn(
  */
 export function prepareNextTableSession(
   session: TableSession,
-  humanSeat: import("../../platform/types").Seat = "south",
+  humanSeats: HumanSeats = "south",
 ): TableSession {
   return prepareNextTableSessionWithRoundSeed(
     session,
     nextRoundSeed(session.seed, session.match.roundNumber + 1),
-    humanSeat,
+    humanSeats,
   );
 }
 
@@ -699,23 +771,24 @@ export function prepareNextTableSession(
 export function prepareNextTableSessionWithSecureSeed(
   session: TableSession,
   roundSeed: SecureSeed,
-  humanSeat: import("../../platform/types").Seat = "south",
+  humanSeats: HumanSeats = "south",
 ): TableSession {
   if (roundSeed === session.match.roundSeed)
     throw new TableSaveError("next round must use a new secure seed");
-  return prepareNextTableSessionWithRoundSeed(session, roundSeed, humanSeat);
+  return prepareNextTableSessionWithRoundSeed(session, roundSeed, humanSeats);
 }
 
 function prepareNextTableSessionWithRoundSeed(
   session: TableSession,
   roundSeed: TableSeed,
-  humanSeat: import("../../platform/types").Seat,
+  humanSeats: HumanSeats,
 ): TableSession {
   const finish = session.match.currentFinish ?? session.game.state.finished;
   if (!session.game.state.completed || finish.length !== 4)
     throw new TableSaveError(
       "cannot prepare next round before the current round completes",
     );
+  assertMatchContinues(session);
   const leader = finish[0];
   const levels = levelsAfterRound(session.match.levels, finish);
   const roundNumber = session.match.roundNumber + 1;
@@ -749,7 +822,7 @@ function prepareNextTableSessionWithRoundSeed(
   );
   return tributePlan.kind === "none"
     ? prepared
-    : advanceAutomatedTribute(prepared, humanSeat);
+    : advanceAutomatedTribute(prepared, humanSeats);
 }
 
 /**
@@ -759,8 +832,9 @@ function prepareNextTableSessionWithRoundSeed(
 export function restartCurrentTableSession(
   session: TableSession,
   roundSeed: TableSeed,
-  humanSeat: import("../../platform/types").Seat = "south",
+  humanSeats: HumanSeats = "south",
 ): TableSession {
+  assertMatchContinues(session);
   const leader = session.match.previousFinish?.[0] ?? "south";
   const game = createTableGame(roundSeed, {
     leader,
@@ -797,7 +871,7 @@ export function restartCurrentTableSession(
   );
   return tributePlan.kind === "none"
     ? restarted
-    : advanceAutomatedTribute(restarted, humanSeat);
+    : advanceAutomatedTribute(restarted, humanSeats);
 }
 
 export function serializeTableSession(session: TableSession): TableSave {

@@ -12,6 +12,12 @@ export interface RoomEnv {
   readonly P3_TEST_MODE?: string;
 }
 
+/** 断线多久后处理，依据 ADR-0030、ADR-0033 和 ADR-0037。 */
+const HEARTBEAT_LOST_MS = 30_000;
+const TURN_GRACE_MS = 10_000;
+const HOST_TRANSFER_MS = 60_000;
+const LOBBY_SEAT_RETENTION_MS = 300_000;
+
 const SEATS: readonly Seat[] = ["south", "east", "north", "west"];
 const DISPLAY_NAMES = new Set([
   "曹操",
@@ -63,7 +69,11 @@ interface TurnStatus {
   readonly turnStartedAt: number;
   readonly botControlled: boolean;
   readonly completed: boolean;
+  /** 有一方打过 A，整场已分出胜负：停在这里，等房主重新开赛。 */
+  readonly matchOver?: boolean;
   readonly tributePending?: boolean;
+  /** 当前这一步还没交贡牌或还贡牌的座位。 */
+  readonly tributeSeats?: readonly Seat[];
 }
 
 interface BotTaskRow extends Record<string, SqlStorageValue> {
@@ -138,6 +148,15 @@ async function inviteHash(code: string, env: RoomEnv): Promise<string> {
     new Uint8Array(
       await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(code)),
     ),
+  );
+}
+
+/** `bot-` 与 `next-round-` 开头的命令号留给服务端内部使用。 */
+function isClientCommandId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[A-Za-z0-9_-]{1,128}$/u.test(value) &&
+    !/^(?:bot|next-round)-/u.test(value)
   );
 }
 
@@ -252,6 +271,17 @@ export class RoomDurableObject {
             },
       ),
     };
+  }
+
+  /** 房间公开信息，外加“你坐哪”；后者只属于发出请求的人。 */
+  private roomResponse(meta: MetaRow, subjectId: string, status = 200) {
+    return json(
+      {
+        room: this.projection(meta),
+        viewerSeat: this.subjectSeat(subjectId)?.seat,
+      },
+      status,
+    );
   }
 
   private subjectSeat(subjectId: string): SeatRow | undefined {
@@ -396,14 +426,19 @@ export class RoomDurableObject {
       ),
     ]) {
       if (presence.connected === 1)
-        candidates.push(presence.lastSeenAt + 30_000);
+        candidates.push(presence.lastSeenAt + HEARTBEAT_LOST_MS);
     }
     if (meta.phase === "lobby") {
       const ownerPresence = this.presence(meta.ownerId);
       if (ownerPresence?.connected === 0) {
         const disconnectedAt = ownerPresence.disconnectedAt ?? now;
-        candidates.push(disconnectedAt + 60_000, disconnectedAt + 300_000);
+        candidates.push(
+          disconnectedAt + HOST_TRANSFER_MS,
+          disconnectedAt + LOBBY_SEAT_RETENTION_MS,
+        );
       }
+      for (const guest of this.disconnectedGuests(meta))
+        candidates.push(guest.disconnectedAt + LOBBY_SEAT_RETENTION_MS);
     } else {
       const task = this.botTask();
       if (
@@ -417,14 +452,19 @@ export class RoomDurableObject {
         // human heartbeat.  Keep a bounded retry delay so a transient
         // Authority failure cannot create a zero-delay alarm spin loop.
         candidates.push(Math.max(task.scheduledAt, now + 1_000));
-      const current = status
-        ? this.seats().find((seat) => seat.seat === status.current)
-        : undefined;
-      const presence = current?.subjectId
-        ? this.presence(current.subjectId)
-        : undefined;
-      if (presence?.connected === 0)
-        candidates.push((presence.disconnectedAt ?? now) + 10_000);
+      const awaited = status?.tributePending
+        ? (status.tributeSeats ?? [])
+        : status
+          ? [status.current]
+          : [];
+      for (const seat of this.seats()) {
+        const presence =
+          seat.subjectId && awaited.includes(seat.seat)
+            ? this.presence(seat.subjectId)
+            : undefined;
+        if (presence?.connected === 0)
+          candidates.push((presence.disconnectedAt ?? now) + TURN_GRACE_MS);
+      }
     }
     const next = candidates
       .filter((time) => time > now)
@@ -442,17 +482,78 @@ export class RoomDurableObject {
         "SELECT subject_id as subjectId, connected, connected_at as connectedAt, last_seen_at as lastSeenAt, disconnected_at as disconnectedAt FROM presence WHERE connected=1",
       ),
     ]) {
-      if (now - presence.lastSeenAt < 30_000) continue;
+      if (now - presence.lastSeenAt < HEARTBEAT_LOST_MS) continue;
       this.ctx.storage.sql.exec(
         "UPDATE presence SET connected=0, disconnected_at=? WHERE subject_id=?",
-        presence.lastSeenAt + 30_000,
+        presence.lastSeenAt + HEARTBEAT_LOST_MS,
         presence.subjectId,
       );
     }
   }
+  /** 大厅里已断线的客人；房主另有转让和关闭规则。 */
+  private disconnectedGuests(
+    meta: MetaRow,
+  ): readonly { readonly seat: SeatRow; readonly disconnectedAt: number }[] {
+    return this.seats().flatMap((seat) => {
+      if (!seat.subjectId || seat.subjectId === meta.ownerId) return [];
+      const presence = this.presence(seat.subjectId);
+      return presence?.connected === 0 && presence.disconnectedAt !== null
+        ? [{ seat, disconnectedAt: presence.disconnectedAt }]
+        : [];
+    });
+  }
+  /** 大厅阶段让出座位，改由机器人补位；持有邀请码仍可重新加入。 */
+  private releaseLobbySeat(seat: SeatRow): void {
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "UPDATE seats SET subject_id=NULL, display_name=NULL, display_name_key=NULL, ready=0 WHERE seat=?",
+        seat.seat,
+      );
+      this.ctx.storage.sql.exec(
+        "DELETE FROM presence WHERE subject_id=?",
+        seat.subjectId,
+      );
+      this.ctx.storage.sql.exec(
+        "DELETE FROM seat_requests WHERE subject_id=?",
+        seat.subjectId,
+      );
+      this.append({ type: "room.left", seat: seat.seat });
+    });
+  }
+  /**
+   * 贡牌阶段：在线真人自己选；掉线超过宽限期的，由机器人代交这一张。
+   * 返回 true 表示有进展，需要重新核对牌局。
+   */
+  private async reconcileTribute(
+    meta: MetaRow,
+    status: TurnStatus,
+    now: number,
+  ): Promise<boolean> {
+    for (const seat of this.seats()) {
+      if (!seat.subjectId || !status.tributeSeats?.includes(seat.seat))
+        continue;
+      const presence = this.presence(seat.subjectId);
+      const absent =
+        presence?.connected === 0 &&
+        now - (presence.disconnectedAt ?? now) >= TURN_GRACE_MS;
+      if (Boolean(this.takeover(seat.seat)?.enabled) !== absent)
+        await this.setBotControl(meta, seat.seat, absent, now);
+      if (!absent) continue;
+      const command = await this.authorityPost(meta, "bot-command", {
+        commandId: `bot-tribute-${seat.seat}-${status.eventSequence + 1}`,
+        now,
+      });
+      if (!command.ok) throw new Error("bot_command_unavailable");
+      return true;
+    }
+    return false;
+  }
   private async reconcile(meta: MetaRow, now: number): Promise<void> {
     this.markMissedHeartbeats(now);
     if (meta.phase === "lobby") {
+      for (const guest of this.disconnectedGuests(meta))
+        if (now - guest.disconnectedAt >= LOBBY_SEAT_RETENTION_MS)
+          this.releaseLobbySeat(guest.seat);
       const ownerPresence = this.presence(meta.ownerId);
       if (ownerPresence?.connected === 0) {
         const disconnectedFor = now - (ownerPresence.disconnectedAt ?? now);
@@ -467,7 +568,7 @@ export class RoomDurableObject {
             (left, right) =>
               left.presence.connectedAt - right.presence.connectedAt,
           );
-        if (disconnectedFor >= 60_000 && candidates[0]) {
+        if (disconnectedFor >= HOST_TRANSFER_MS && candidates[0]) {
           this.ctx.storage.transactionSync(() => {
             this.ctx.storage.sql.exec(
               "UPDATE room_meta SET owner_id=? WHERE id=1",
@@ -478,7 +579,10 @@ export class RoomDurableObject {
               seat: candidates[0].seat.seat,
             });
           });
-        } else if (disconnectedFor >= 300_000 && candidates.length === 0) {
+        } else if (
+          disconnectedFor >= LOBBY_SEAT_RETENTION_MS &&
+          candidates.length === 0
+        ) {
           this.ctx.storage.transactionSync(() => {
             this.ctx.storage.sql.exec("DELETE FROM seat_requests");
             this.ctx.storage.sql.exec("DELETE FROM presence");
@@ -521,6 +625,11 @@ export class RoomDurableObject {
     });
     if (!statusResponse.ok) throw new Error("authority_unavailable");
     let status = (await statusResponse.json()) as TurnStatus;
+    if (status.matchOver) {
+      this.clearBotTask();
+      await this.scheduleReconcile(meta, now);
+      return;
+    }
     if (status.completed) {
       // The Authority owns the full completed session and has the only secure
       // next-round entry point. Keep the room and its identities alive, then
@@ -547,6 +656,10 @@ export class RoomDurableObject {
     // it merely because the pre-tribute leader is a bot.
     if (status.tributePending) {
       this.clearBotTask();
+      if (await this.reconcileTribute(meta, status, now)) {
+        await this.reconcile(meta, now);
+        return;
+      }
       await this.scheduleReconcile(meta, now, status);
       return;
     }
@@ -576,7 +689,8 @@ export class RoomDurableObject {
       const disconnected = presence?.connected === 0;
       const elapsed = now - (presence?.disconnectedAt ?? now);
       const disconnectDue =
-        disconnected && (status.current !== seat.seat || elapsed >= 10_000);
+        disconnected &&
+        (status.current !== seat.seat || elapsed >= TURN_GRACE_MS);
       if (disconnectDue && !this.takeover(seat.seat)?.enabled)
         await this.setBotControl(meta, seat.seat, true, now);
     }
@@ -856,7 +970,12 @@ export class RoomDurableObject {
         this.append({ type: "room.created", subjectId, seat });
       });
       return json(
-        { roomId, inviteCode: code, room: this.projection(this.meta()!) },
+        {
+          roomId,
+          inviteCode: code,
+          room: this.projection(this.meta()!),
+          viewerSeat: seat,
+        },
         201,
       );
     }
@@ -866,13 +985,14 @@ export class RoomDurableObject {
     if (path === "/view") {
       if (!this.subjectSeat(subjectId))
         return json({ error: "not_in_room" }, 403);
-      return json({ room: this.projection(meta) });
+      return this.roomResponse(meta, subjectId);
     }
     if (
       meta.phase === "started" &&
       path !== "/authority-view" &&
       path !== "/authority-command" &&
       path !== "/presence" &&
+      path !== "/leave" &&
       path !== "/internal-diagnostics" &&
       path !== "/internal-complete-round" &&
       path !== "/restart-match" &&
@@ -927,11 +1047,29 @@ export class RoomDurableObject {
       } catch {
         return json({ error: "display_name_in_use" }, 409);
       }
-      return json({ room: this.projection(meta) });
+      // 从入座起按心跳规则计时：入座后没连上就消失的人，也会按时让出座位。
+      this.markPresence(subjectId, true, Number(payload.now));
+      await this.reconcile(meta, Number(payload.now));
+      await this.notifyRealtime(meta.roomId).catch(() => undefined);
+      return this.roomResponse(meta, subjectId);
     }
 
     const ownSeat = this.subjectSeat(subjectId);
     if (!ownSeat) return json({ error: "not_in_room" }, 403);
+    if (path === "/leave") {
+      // 房主离开要么关闭房间，要么断线后转让，不能留下没有房主的房间。
+      if (subjectId === meta.ownerId) return json({ error: "forbidden" }, 403);
+      const now = Number(payload.now);
+      if (meta.phase === "lobby") this.releaseLobbySeat(ownSeat);
+      else this.markPresence(subjectId, false, now);
+      try {
+        await this.reconcile(meta, now);
+      } catch {
+        return json({ error: "authority_unavailable" }, 503);
+      }
+      await this.notifyRealtime(meta.roomId).catch(() => undefined);
+      return json({ left: true });
+    }
     if (path === "/presence") {
       if (
         typeof payload.connected !== "boolean" ||
@@ -947,7 +1085,7 @@ export class RoomDurableObject {
       // A connection transition or the explicit local recovery nudge remains
       // a reconciliation boundary; an ordinary heartbeat is liveness only.
       if (wasConnected === payload.connected && payload.recover !== true)
-        return json({ room: this.projection(meta) });
+        return this.roomResponse(meta, subjectId);
       try {
         await this.reconcile(meta, payload.now);
       } catch {
@@ -955,7 +1093,8 @@ export class RoomDurableObject {
       }
       const currentMeta = this.meta();
       if (!currentMeta) return json({ error: "room_closed" }, 410);
-      return json({ room: this.projection(currentMeta) });
+      await this.notifyRealtime(meta.roomId).catch(() => undefined);
+      return this.roomResponse(currentMeta, subjectId);
     }
     if (path === "/authority-view") {
       if (meta.phase !== "started")
@@ -993,18 +1132,20 @@ export class RoomDurableObject {
         "internal-complete-round",
         {
           now: Number(payload.now),
+          ...(payload.finish ? { finish: payload.finish } : {}),
+          ...(payload.levels ? { levels: payload.levels } : {}),
         },
       );
       if (!completed.ok) return completed;
       await this.reconcile(meta, Number(payload.now));
       await this.notifyRealtime(meta.roomId).catch(() => undefined);
-      return json({ room: this.projection(this.meta()!) });
+      return this.roomResponse(this.meta()!, subjectId);
     }
     if (path === "/authority-command") {
       if (meta.phase !== "started")
         return json({ error: "room_not_started" }, 409);
       if (
-        typeof payload.commandId !== "string" ||
+        !isClientCommandId(payload.commandId) ||
         typeof payload.kind !== "string" ||
         !Number.isInteger(payload.expectedEventSequence)
       )
@@ -1089,7 +1230,7 @@ export class RoomDurableObject {
         return json({ error: "room_not_started" }, 409);
       if (subjectId !== meta.ownerId) return json({ error: "forbidden" }, 403);
       if (
-        typeof payload.clientCommandId !== "string" ||
+        !isClientCommandId(payload.clientCommandId) ||
         !Number.isInteger(payload.expectedEventSequence)
       )
         return json({ error: "invalid_payload" }, 422);
@@ -1139,7 +1280,7 @@ export class RoomDurableObject {
         return json({ error: "authority_unavailable" }, 503);
       }
       await this.notifyRealtime(meta.roomId).catch(() => undefined);
-      return json({ room: this.projection(this.meta()!) });
+      return this.roomResponse(this.meta()!, subjectId);
     }
     if (path === "/ready") {
       this.ctx.storage.transactionSync(() => {
@@ -1150,7 +1291,7 @@ export class RoomDurableObject {
         this.append({ type: "room.ready", subjectId, seat: ownSeat.seat });
       });
       await this.notifyRealtime(meta.roomId).catch(() => undefined);
-      return json({ room: this.projection(meta) });
+      return this.roomResponse(meta, subjectId);
     }
     if (path === "/seat-request") {
       if (!isSeat(payload.seat)) return json({ error: "invalid_seat" }, 422);
@@ -1168,7 +1309,7 @@ export class RoomDurableObject {
           seat: payload.seat,
         });
       });
-      return json({ room: this.projection(meta) }, 202);
+      return this.roomResponse(meta, subjectId, 202);
     }
     if (path === "/approve-seat-request") {
       if (subjectId !== meta.ownerId) return json({ error: "forbidden" }, 403);
@@ -1208,7 +1349,7 @@ export class RoomDurableObject {
           seat: request.requestedSeat,
         });
       });
-      return json({ room: this.projection(meta) });
+      return this.roomResponse(meta, subjectId);
     }
     if (path === "/start") {
       if (subjectId !== meta.ownerId) return json({ error: "forbidden" }, 403);
@@ -1233,13 +1374,17 @@ export class RoomDurableObject {
         this.append({ type: "room.started", subjectId });
       });
       this.markPresence(subjectId, true, Number(payload.now));
+      // 入座后从未连上的人，从开局起按心跳规则计时，否则会让全桌一直等他。
+      for (const seat of this.seats())
+        if (seat.subjectId && !this.presence(seat.subjectId))
+          this.markPresence(seat.subjectId, true, Number(payload.now));
       try {
         await this.reconcile(this.meta()!, Number(payload.now));
       } catch {
         return json({ error: "authority_unavailable" }, 503);
       }
       await this.notifyRealtime(meta.roomId).catch(() => undefined);
-      return json({ room: this.projection(this.meta()!) });
+      return this.roomResponse(this.meta()!, subjectId);
     }
     return json({ error: "not_found" }, 404);
   }

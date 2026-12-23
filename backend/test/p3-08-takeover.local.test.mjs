@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../../frontend/node_modules/esbuild/lib/main.js";
-import { Miniflare } from "../poc/node_modules/miniflare/dist/src/index.js";
+import { startMiniflare } from "./support/miniflare.mjs";
 
 const temporaryPaths = [];
 
@@ -21,7 +21,7 @@ async function createRuntime() {
     platform: "browser",
     target: "es2022",
   });
-  return new Miniflare({
+  return startMiniflare({
     modules: true,
     scriptPath,
     compatibilityDate: "2026-07-23",
@@ -87,7 +87,7 @@ afterEach(async () => {
   );
 });
 
-test("P3-08: 本回合断线满十秒只在动作边界由机器人托管，重连仍取得原个人投影", async () => {
+test("P3-08: 所有真人都断线时牌局暂停，不让机器人空打；重连后从原处继续", async () => {
   const runtime = await createRuntime();
   try {
     const base = Date.now();
@@ -99,79 +99,53 @@ test("P3-08: 本回合断线满十秒只在动作边界由机器人托管，重�
       east,
     );
     const { roomId } = await created.json();
-    expect(
-      (await post(runtime, `/v1/rooms/${roomId}/ready`, { now: base }, east))
-        .status,
-    ).toBe(200);
-    expect(
-      (await post(runtime, `/v1/rooms/${roomId}/start`, { now: base }, east))
-        .status,
-    ).toBe(200);
-    const before = await runtime.dispatchFetch(
-      `https://local.test/v1/rooms/${roomId}/game-view`,
-      { headers: { cookie: east } },
-    );
-    expect((await before.json()).hand).toHaveLength(27);
-    const replayBefore = await runtime.dispatchFetch(
-      `https://local.test/v1/authority/${roomId}/replay`,
-      { headers: { cookie: east } },
-    );
-    expect(replayBefore.status).toBe(200);
-    const { eventCount: eventCountBefore } = await replayBefore.json();
-
-    expect(
-      (
-        await post(
-          runtime,
-          `/v1/rooms/${roomId}/presence`,
-          { connected: false, now: base + 1_000 },
-          east,
-        )
-      ).status,
-    ).toBe(200);
-    const concurrentTakeover = await Promise.all([
-      post(
-        runtime,
-        `/v1/rooms/${roomId}/presence`,
-        { connected: false, now: base + 11_001 },
-        east,
-      ),
-      post(
-        runtime,
-        `/v1/rooms/${roomId}/presence`,
-        { connected: false, now: base + 11_001 },
-        east,
-      ),
-    ]);
-    expect(concurrentTakeover.map((response) => response.status)).toEqual([
-      200, 200,
-    ]);
+    for (const step of ["ready", "start"])
+      expect(
+        (
+          await post(
+            runtime,
+            `/v1/rooms/${roomId}/${step}`,
+            { now: base },
+            east,
+          )
+        ).status,
+      ).toBe(200);
+    const view = async () => {
+      const response = await runtime.dispatchFetch(
+        `https://local.test/v1/rooms/${roomId}/game-view`,
+        { headers: { cookie: east } },
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const before = await view();
+    expect(before.hand).toHaveLength(27);
+    // 断线后反复核对房间（线上由闹钟触发），牌局都停在原处。
+    for (const elapsed of [1_000, 11_001, 13_000, 60_000])
+      expect(
+        (
+          await post(
+            runtime,
+            `/v1/rooms/${roomId}/presence`,
+            { connected: false, recover: true, now: base + elapsed },
+            east,
+          )
+        ).status,
+      ).toBe(200);
+    expect(await view()).toEqual(before);
     expect(
       (
         await post(
           runtime,
           `/v1/rooms/${roomId}/presence`,
-          { connected: false, now: base + 13_000 },
+          { connected: true, now: base + 61_000 },
           east,
         )
       ).status,
     ).toBe(200);
-
-    const recovered = await runtime.dispatchFetch(
-      `https://local.test/v1/rooms/${roomId}/game-view`,
-      { headers: { cookie: east } },
-    );
-    expect(recovered.status).toBe(200);
-    const projection = await recovered.json();
-    expect(projection.seat).toBe("east");
-    expect(projection.hand.length).toBeLessThan(27);
-    const replayAfter = await runtime.dispatchFetch(
-      `https://local.test/v1/authority/${roomId}/replay`,
-      { headers: { cookie: east } },
-    );
-    expect(replayAfter.status).toBe(200);
-    expect((await replayAfter.json()).eventCount).toBe(eventCountBefore + 1);
-    expect(JSON.stringify(projection)).not.toMatch(
+    const resumed = await view();
+    expect(resumed).toEqual(before);
+    expect(JSON.stringify(resumed)).not.toMatch(
       /seed|encryptedSeed|cardsById|reasons/i,
     );
   } finally {
@@ -223,7 +197,7 @@ test("P3-08: WebSocket 正常关闭立即断线，十秒宽限后由 Authority �
         await post(
           runtime,
           `/v1/rooms/${roomId}/presence`,
-          { connected: true, now: base + 20_000 },
+          { connected: true, recover: true, now: base + 20_000 },
           south,
         )
       ).status,
@@ -233,7 +207,7 @@ test("P3-08: WebSocket 正常关闭立即断线，十秒宽限后由 Authority �
         await post(
           runtime,
           `/v1/rooms/${roomId}/presence`,
-          { connected: true, now: base + 22_000 },
+          { connected: true, recover: true, now: base + 22_000 },
           south,
         )
       ).status,
@@ -308,7 +282,7 @@ test("P3-08: 在线真人没有回合超时；断线后才会在动作边界由�
         await post(
           runtime,
           `/v1/rooms/${roomId}/presence`,
-          { connected: true, now: base + 39_999 },
+          { connected: true, recover: true, now: base + 39_999 },
           south,
         )
       ).status,
@@ -318,7 +292,7 @@ test("P3-08: 在线真人没有回合超时；断线后才会在动作边界由�
         await post(
           runtime,
           `/v1/rooms/${roomId}/presence`,
-          { connected: true, now: base + 42_000 },
+          { connected: true, recover: true, now: base + 42_000 },
           south,
         )
       ).status,
@@ -384,7 +358,7 @@ test("P3-08: 大厅房主断线六十秒转让给最早在线真人；无人时�
     const transferred = await post(
       runtime,
       `/v1/rooms/${roomId}/presence`,
-      { connected: true, now: base + 60_000 },
+      { connected: true, recover: true, now: base + 60_000 },
       guest,
     );
     expect(
@@ -418,7 +392,7 @@ test("P3-08: 大厅房主断线六十秒转让给最早在线真人；无人时�
         await post(
           runtime,
           `/v1/rooms/${soloRoomId}/presence`,
-          { connected: false, now: base + 300_000 },
+          { connected: false, recover: true, now: base + 300_000 },
           solo,
         )
       ).status,

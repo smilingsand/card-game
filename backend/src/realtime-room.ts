@@ -166,6 +166,20 @@ export class RealtimeRoomDurableObject {
     return value as { readonly roomId: string; readonly subjectId: string };
   }
 
+  private hasOtherSocket(
+    closing: WebSocket,
+    identity: { readonly subjectId: string },
+  ): boolean {
+    return this.ctx
+      .getWebSockets()
+      .some(
+        (socket) =>
+          socket !== closing &&
+          socket.readyState === WebSocket.OPEN &&
+          this.attachment(socket)?.subjectId === identity.subjectId,
+      );
+  }
+
   async fetch(request: Request): Promise<Response> {
     this.setup();
     const url = new URL(request.url);
@@ -341,7 +355,8 @@ export class RealtimeRoomDurableObject {
     const identity = this.attachment(socket);
     // Only a negotiated normal close is immediate.  Network loss relies on the
     // persisted 10s heartbeat / 30s missed-heartbeat deadline in Room.
-    if (identity && code === 1000)
+    // 同一玩家重新连接时，旧连接的关闭可能晚于新连接建立，此时他并没有掉线。
+    if (identity && code === 1000 && !this.hasOtherSocket(socket, identity))
       await this.reportPresence(identity.roomId, identity.subjectId, false);
   }
 }

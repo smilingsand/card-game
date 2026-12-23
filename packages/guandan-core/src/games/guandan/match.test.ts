@@ -5,6 +5,7 @@ import {
   createTributePlan,
   levelForLeader,
   levelsAfterRound,
+  winnerAfterRound,
   type MatchLevels,
 } from "./match";
 
@@ -41,6 +42,46 @@ test("头游方按双上、头三、头末分别升 3、2、1 级，另一方等
     northSouth: "6",
     eastWest: "8",
   });
+});
+
+test.each([
+  ["头游加二游", ["south", "north", "east", "west"], "northSouth"],
+  ["头游加三游", ["south", "east", "north", "west"], "northSouth"],
+  ["头游加末游不算过", ["north", "east", "west", "south"], undefined],
+  ["对方拿头游", ["east", "south", "north", "west"], undefined],
+  ["对方双上", ["east", "west", "north", "south"], undefined],
+] as const)("打本方的 A：%s", (_, finish, expected) => {
+  for (const eastWest of ["2", "K", "A"] as const)
+    expect(
+      winnerAfterRound({ northSouth: "A", eastWest }, "north", finish),
+    ).toBe(expected);
+});
+
+test("没轮到打本方的 A，拿头游只是取回主打权", () => {
+  const bothAtAce: MatchLevels = { northSouth: "A", eastWest: "A" };
+  const northSouthDouble = ["south", "north", "east", "west"] as const;
+  expect(winnerAfterRound(bothAtAce, "east", northSouthDouble)).toBeUndefined();
+  expect(winnerAfterRound(bothAtAce, "south", northSouthDouble)).toBe(
+    "northSouth",
+  );
+  expect(
+    winnerAfterRound(
+      { northSouth: "A", eastWest: "9" },
+      "west",
+      northSouthDouble,
+    ),
+  ).toBeUndefined();
+});
+
+test("没打到 A 时双上不会结束整场", () => {
+  expect(
+    winnerAfterRound({ northSouth: "K", eastWest: "2" }, "south", [
+      "south",
+      "north",
+      "east",
+      "west",
+    ]),
+  ).toBeUndefined();
 });
 
 test("级牌取本局先出方所属队伍的等级", () => {

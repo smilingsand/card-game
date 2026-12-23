@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { TABLE_RULES_VERSION } from "@card-game/guandan-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHttpMultiplayerClient, type MultiplayerClient, type RoomProjection } from "./client";
 import { MultiplayerApp } from "./MultiplayerApp";
@@ -30,21 +31,7 @@ const startedGame = {
   ],
   current: "south" as const,
   leader: "south" as const,
-  remainingCardCounts: { south: 27, east: 27, north: 27, west: 27 },
-  publicEvents: [],
-  legalActions: [
-    {
-      type: "play" as const,
-      actor: "south" as const,
-      cardIds: ["card-1"],
-      interpretation: {
-        type: "single" as const,
-        cardIds: ["card-1"],
-        wildcardAs: {},
-        comparisonKey: [14]
-      }
-    }
-  ]
+  remainingCardCounts: { south: 27, east: 27, north: 27, west: 27 }
 };
 
 function fakeClient(): MultiplayerClient {
@@ -81,6 +68,20 @@ afterEach(() => {
 });
 
 describe("多人前端", () => {
+  it("“规则”按钮直接显示规则内容，关闭后回到大厅", () => {
+    render(<MultiplayerApp client={fakeClient()} onExit={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "规则" }));
+    const rules = screen.getByRole("dialog", { name: "规则" });
+    for (const topic of ["牌型", "大小", "逢人配", "炸弹大小", "升级", "进贡、还贡", "过 A"])
+      expect(within(rules).getByText(topic, { selector: "dt" })).toBeInTheDocument();
+    expect(rules).toHaveTextContent(TABLE_RULES_VERSION);
+    expect(rules).not.toHaveTextContent("docs/");
+
+    fireEvent.click(within(rules).getByRole("button", { name: "关闭" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("多人大厅")).toBeInTheDocument();
+  });
+
   it("创建房间仅发送名称和逻辑座位，并展示机器人空座", async () => {
     const client = fakeClient();
     render(<MultiplayerApp client={client} onExit={() => undefined} />);
@@ -359,6 +360,36 @@ describe("多人前端", () => {
     });
   });
 
+  it("整场结束后显示最后一局名次，不能重开本局，房主可从结果处重新开赛", async () => {
+    const client = fakeClient();
+    vi.mocked(client.start).mockResolvedValue(startedRoom);
+    vi.mocked(client.getGameView).mockResolvedValue({
+      ...startedGame,
+      hand: [],
+      finished: ["south", "east", "north", "west"],
+      match: {
+        roundNumber: 6,
+        levels: { northSouth: "A", eastWest: "9" },
+        activeLevelTeam: "northSouth",
+        previousFinish: ["north", "south", "east", "west"],
+        tributeSummary: [],
+        tributeHint: "整场比赛结束。",
+        winner: "northSouth"
+      }
+    });
+    render(<MultiplayerApp client={client} onExit={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
+    await screen.findByLabelText("多人房间");
+    await readyAndStart();
+    const result = await screen.findByLabelText("整场结果");
+    expect(screen.getByRole("button", { name: "重开本局" })).toBeDisabled();
+    expect(screen.getByLabelText("本局结算与下一局提示").textContent).toMatch(
+      /完成顺序：南.*东.*北.*西.*整场比赛结束/u
+    );
+    fireEvent.click(within(result).getByRole("button", { name: "重新开赛" }));
+    await waitFor(() => expect(client.restartMatch).toHaveBeenCalledOnce());
+  });
+
   it("重开遇到过期事件序号时刷新个人投影并仅重试一次", async () => {
     const client = fakeClient();
     const currentGame = { ...startedGame, eventSequence: 4 };
@@ -429,7 +460,7 @@ describe("多人前端", () => {
     await waitFor(() => expect(client.getGameView).toHaveBeenCalledTimes(2));
   });
 
-  it("只根据个人投影的合法动作提交选中的牌", async () => {
+  it("原样提交选中的牌，由服务端判定后更新手牌和行动权", async () => {
     const client = fakeClient();
     vi.mocked(crypto.randomUUID).mockImplementationOnce(() => {
       throw new DOMException("randomUUID requires a secure context", "SecurityError");
@@ -439,29 +470,13 @@ describe("多人前端", () => {
       bytes.set(Uint8Array.from({ length: bytes.length }, (_value, index) => index));
       return values;
     });
-    const pairGame = {
-      ...startedGame,
-      legalActions: [
-        {
-          type: "play" as const,
-          actor: "south" as const,
-          cardIds: ["card-1", "card-2"],
-          interpretation: {
-            type: "pair" as const,
-            cardIds: ["card-1", "card-2"],
-            wildcardAs: {},
-            comparisonKey: [14]
-          }
-        }
-      ]
-    };
+    const pairGame = startedGame;
     const afterPairGame = {
       ...pairGame,
       eventSequence: 1,
       hand: [],
       current: "east" as const,
-      remainingCardCounts: { south: 25, east: 27, north: 27, west: 27 },
-      legalActions: []
+      remainingCardCounts: { south: 25, east: 27, north: 27, west: 27 }
     };
     vi.mocked(client.createRoom).mockResolvedValue({ room, inviteCode: "invite-123" });
     vi.mocked(client.start).mockResolvedValue(startedRoom);
@@ -504,28 +519,14 @@ describe("多人前端", () => {
         actor: "west" as const,
         cards: [{ id: "west-pair", deckIndex: 1, rank: "K" as const, suit: "clubs" as const }],
         wildcardAs: {}
-      },
-      legalActions: [
-        {
-          type: "play" as const,
-          actor: "south" as const,
-          cardIds: ["card-1", "card-2"],
-          interpretation: {
-            type: "pair" as const,
-            cardIds: ["card-1", "card-2"],
-            wildcardAs: {},
-            comparisonKey: [14]
-          }
-        }
-      ]
+      }
     };
     const afterResponseGame = {
       ...responseGame,
       eventSequence: 1,
       hand: [],
       current: "east" as const,
-      remainingCardCounts: { south: 25, east: 27, north: 27, west: 27 },
-      legalActions: []
+      remainingCardCounts: { south: 25, east: 27, north: 27, west: 27 }
     };
     vi.mocked(client.createRoom).mockResolvedValue({ room, inviteCode: "invite-123" });
     vi.mocked(client.start).mockResolvedValue(startedRoom);
@@ -583,7 +584,7 @@ describe("多人前端", () => {
       eventSequence: 1,
       appliedEventSequence: 1,
       appliedCardIds: ["card-2"],
-      view: { ...startedGame, eventSequence: 1, hand: [], current: "east", legalActions: [] }
+      view: { ...startedGame, eventSequence: 1, hand: [], current: "east" }
     });
     render(<MultiplayerApp client={client} onExit={() => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
@@ -605,8 +606,7 @@ describe("多人前端", () => {
     const notYourTurnGame = {
       ...startedGame,
       current: "east" as const,
-      eventSequence: 3,
-      legalActions: []
+      eventSequence: 3
     };
     vi.mocked(client.createRoom).mockResolvedValue({ room, inviteCode: "invite-123" });
     vi.mocked(client.start).mockResolvedValue(startedRoom);
@@ -626,55 +626,142 @@ describe("多人前端", () => {
     expect(client.submitAction).not.toHaveBeenCalled();
   });
 
-  it("领出时单张未出现在过期投影中会重取 Authority 完整合法动作，不会自行放行", async () => {
+  const guestLobby = (hostReady: boolean, guestReady = false): RoomProjection => ({
+    ...room,
+    viewerSeat: "east",
+    seats: [
+      { ...room.seats[0], ready: hostReady },
+      { seat: "east", controller: "human", displayName: "刘备", ready: guestReady },
+      ...room.seats.slice(2)
+    ]
+  });
+
+  it("大厅里的客人即使房主先准备，也能自己准备，并且只等房主开局", async () => {
     const client = fakeClient();
-    const staleGame = {
-      ...startedGame,
-      legalActions: [
-        {
-          ...startedGame.legalActions[0],
-          cardIds: ["card-1"],
-          interpretation: { ...startedGame.legalActions[0].interpretation, cardIds: ["card-1"] }
-        }
-      ]
-    };
-    const refreshedGame = {
-      ...startedGame,
-      legalActions: [
-        {
-          ...startedGame.legalActions[0],
-          cardIds: ["card-2"],
-          interpretation: { ...startedGame.legalActions[0].interpretation, cardIds: ["card-2"] }
-        }
-      ]
-    };
-    vi.mocked(client.createRoom).mockResolvedValue({ room, inviteCode: "invite-123" });
-    vi.mocked(client.start).mockResolvedValue(startedRoom);
-    vi.mocked(client.getRoom).mockResolvedValue(startedRoom);
-    vi.mocked(client.getGameView)
-      .mockResolvedValueOnce(staleGame)
-      .mockResolvedValueOnce(refreshedGame);
-    vi.mocked(client.submitAction).mockResolvedValue({
-      accepted: true,
-      commandId: testCommandId,
-      eventSequence: 1,
-      appliedEventSequence: 1,
-      appliedCardIds: ["card-2"],
-      view: refreshedGame
-    });
-    render(<MultiplayerApp client={client} onExit={() => undefined} />);
-    fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
+    vi.mocked(client.getRoom).mockResolvedValue(guestLobby(true));
+    vi.mocked(client.ready).mockResolvedValue(guestLobby(true, true));
+    render(<MultiplayerApp client={client} initialRoomId="room-123" onExit={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "准备" }));
+    expect(await screen.findByRole("button", { name: "已准备，等待房主开始" })).toBeDisabled();
+    expect(client.start).not.toHaveBeenCalled();
+  });
+
+  it("大厅里的客人退出是离开座位，而不是去关闭房主的房间", async () => {
+    const client = fakeClient();
+    const onExit = vi.fn();
+    vi.mocked(client.getRoom).mockResolvedValue(guestLobby(true));
+    render(<MultiplayerApp client={client} initialRoomId="room-123" onExit={onExit} />);
     await screen.findByLabelText("多人房间");
-    await readyAndStart();
-    await screen.findByLabelText("你的手牌");
-    fireEvent.click(screen.getByRole("button", { name: "选择♥A" }));
-    await waitFor(() => expect(client.getGameView).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByRole("button", { name: "出牌" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "出牌" }));
-    await waitFor(() =>
-      expect(client.submitAction).toHaveBeenCalledWith(
-        expect.objectContaining({ kind: "play", cardIds: ["card-2"] })
+    fireEvent.click(screen.getByRole("button", { name: "退出" }));
+    await waitFor(() => expect(client.leaveRoom).toHaveBeenCalledWith("room-123"));
+    expect(client.closeRoom).not.toHaveBeenCalled();
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it("座位被占是业务提示而不是断线；换座位后正常加入，不误报重新连接", async () => {
+    const client = fakeClient();
+    vi.mocked(client.joinRoom)
+      .mockRejectedValueOnce(new Error("seat_unavailable"))
+      .mockResolvedValueOnce({ room: guestLobby(false) });
+    render(<MultiplayerApp client={client} onExit={() => undefined} />);
+    fireEvent.change(screen.getByLabelText("房间 ID"), { target: { value: "room-123" } });
+    fireEvent.change(screen.getByLabelText("邀请码"), { target: { value: "invite-123" } });
+    fireEvent.click(screen.getByRole("button", { name: "加入房间" }));
+    expect(await screen.findByText(/这个座位已经有人/)).not.toHaveTextContent("error");
+    fireEvent.click(screen.getByRole("button", { name: "加入房间" }));
+    await screen.findByLabelText("多人房间");
+    expect(screen.getByRole("status")).toHaveTextContent("已加入房间，等待其他玩家准备。");
+  });
+
+  /** 打开已开局的牌桌，并拿到连接回调，用来模拟通知和断线。 */
+  async function openTable(client: MultiplayerClient) {
+    vi.mocked(client.getRoom).mockResolvedValue({ ...startedRoom, viewerSeat: "south" });
+    render(<MultiplayerApp client={client} initialRoomId="room-123" onExit={() => undefined} />);
+    await screen.findByLabelText("多人牌桌");
+    return () => vi.mocked(client.connect).mock.lastCall![0];
+  }
+
+  it("取牌桌数据期间又收到更新通知时，会再取一次，不会停在旧画面", async () => {
+    const client = fakeClient();
+    vi.mocked(client.getGameView).mockResolvedValueOnce({ ...startedGame, current: "west" });
+    const connection = await openTable(client);
+    let answerFirst: (() => void) | undefined;
+    vi.mocked(client.getGameView)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answerFirst = () => resolve({ ...startedGame, current: "west" });
+          })
       )
-    );
+      .mockResolvedValueOnce({ ...startedGame, eventSequence: 1, current: "south" });
+    await act(async () => {
+      connection().onEvent();
+      connection().onEvent();
+      answerFirst?.();
+    });
+    expect(await screen.findByText("轮到：曹操")).toBeInTheDocument();
+  });
+
+  it("牌桌上断线会提示并自动重连，连上后取最新牌桌", async () => {
+    const client = fakeClient();
+    vi.mocked(client.getGameView).mockResolvedValue({ ...startedGame, current: "west" });
+    const connection = await openTable(client);
+    vi.useFakeTimers();
+    await act(async () => connection().onStatus("disconnected"));
+    expect(screen.getByText(/连接已断开，正在自动重连/)).toBeInTheDocument();
+    expect(client.connect).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
+    expect(client.connect).toHaveBeenCalledTimes(2);
+    vi.mocked(client.getGameView).mockResolvedValue({ ...startedGame, eventSequence: 4 });
+    await act(async () => connection().onStatus("connected"));
+    expect(screen.getByText("轮到：曹操")).toBeInTheDocument();
+    expect(screen.queryByText(/正在自动重连/)).not.toBeInTheDocument();
+  });
+
+  it("网络一直不通时继续重试；座位已被释放或房间已关闭时停止并说明原因", async () => {
+    const client = fakeClient();
+    vi.mocked(client.getGameView).mockResolvedValue(startedGame);
+    const connection = await openTable(client);
+    vi.useFakeTimers();
+    vi.mocked(client.getRoom).mockRejectedValue(new TypeError("Failed to fetch"));
+    await act(async () => connection().onStatus("disconnected"));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    const attempts = vi.mocked(client.getRoom).mock.calls.length;
+    expect(attempts).toBeGreaterThan(2);
+    vi.mocked(client.getRoom).mockRejectedValue(new Error("room_closed"));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByText(/房间已经关闭/)).toBeInTheDocument();
+    const stopped = vi.mocked(client.getRoom).mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(client.getRoom).toHaveBeenCalledTimes(stopped);
+  });
+
+  it("等人进贡或还贡时，不会误以为机器人卡住而去催", async () => {
+    const client = { ...fakeClient(), nudgeRoom: vi.fn().mockResolvedValue(undefined) };
+    vi.mocked(client.getGameView).mockResolvedValue({
+      ...startedGame,
+      current: "east",
+      tributeWaitingSeats: ["south"]
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openTable(client);
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(client.nudgeRoom).not.toHaveBeenCalled();
+  });
+
+  it("动作因牌局已变化被拒时，会真的重取最新牌桌", async () => {
+    const client = fakeClient();
+    vi.mocked(client.getGameView).mockResolvedValueOnce(startedGame);
+    await openTable(client);
+    vi.mocked(client.getGameView).mockResolvedValue({
+      ...startedGame,
+      eventSequence: 2,
+      current: "west"
+    });
+    vi.mocked(client.submitAction).mockRejectedValue(new Error("event_sequence_conflict"));
+    fireEvent.click(screen.getByRole("button", { name: "选择♠A" }));
+    fireEvent.click(screen.getByRole("button", { name: "出牌" }));
+    await waitFor(() => expect(client.getGameView).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("轮到：机器人C")).toBeInTheDocument();
   });
 });

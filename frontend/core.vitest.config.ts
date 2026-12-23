@@ -15,6 +15,7 @@ export default defineConfig({
       "../packages/guandan-core/src/games/guandan/bot-view.test.ts",
       "../packages/guandan-core/src/games/guandan/comparison.test.ts",
       "../packages/guandan-core/src/games/guandan/display-order.test.ts",
+      "../packages/guandan-core/src/games/guandan/fair-play.test.ts",
       "../packages/guandan-core/src/games/guandan/match.test.ts",
       "../packages/guandan-core/src/games/guandan/normal-bot.test.ts",
       "../packages/guandan-core/src/games/guandan/normal-vnext-bot.test.ts",

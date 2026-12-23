@@ -27,10 +27,10 @@ import {
 const SEATS: readonly Seat[] = ["east", "south", "west", "north"];
 const INITIAL_LEVEL_RANK = "2" as const;
 /**
- * 单机、联机和提示共用的出牌策略。id 用于协议和代码，name 用于界面。
+ * 单机、联机和提示共用的出牌策略；界面、协议和代码都用这个名称。
  * 旧策略 normal-vNext 只作离线对照，以及新策略意外给不出合法动作时的兜底。
  */
-export const TABLE_STRATEGY = { id: "tactical-v1", name: "牌友" } as const;
+export const TABLE_STRATEGY = { id: "tactical-v1" } as const;
 export type TableStrategyProfile = typeof TABLE_STRATEGY.id;
 
 export interface NormalVNextPreviewDiagnostic {

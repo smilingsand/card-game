@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../../frontend/node_modules/esbuild/lib/main.js";
-import { Miniflare } from "../poc/node_modules/miniflare/dist/src/index.js";
+import { startMiniflare } from "./support/miniflare.mjs";
 
 const temporaryPaths = [];
 
@@ -21,7 +21,7 @@ async function createRuntime(directory = undefined) {
     platform: "browser",
     target: "es2022",
   });
-  return new Miniflare({
+  return startMiniflare({
     modules: true,
     scriptPath,
     compatibilityDate: "2026-07-23",
@@ -340,10 +340,9 @@ test("P3-06: Room 绑定真人逻辑座位，Authority 忽略伪造 actor 并按
     );
     expect(await eastAfterRejectedForgery.json()).toMatchObject({
       seat: "east",
-      // The rejected command is still an action boundary, so it may advance
-      // the vacant north/west seats through their Authority bot commands.
-      current: "south",
-      eventSequence: 2,
+      // 被拒的命令不改变牌局；机器人只在自己的思考时间到点后行动。
+      current: "north",
+      eventSequence: 0,
     });
     const reconnected = await runtime.dispatchFetch(
       `https://local.test/v1/rooms/${roomId}/game-view`,

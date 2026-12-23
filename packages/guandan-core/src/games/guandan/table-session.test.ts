@@ -1,11 +1,19 @@
 // Shared Guandan core test.
 import { describe, expect, test } from "vitest";
-import { getLegalSingleActions } from "./table-controller";
+import {
+  chooseTableBotAction,
+  getLegalSingleActions,
+} from "./table-controller";
+import type { Seat } from "../../platform/types";
 import { parseSecureSeed } from "../../platform/secure-seed";
 import {
   applyTableSessionAction,
+  automatedTributeChoice,
   createTableSession,
+  getReturnChoices,
   getTributeChoices,
+  matchWinner,
+  pendingTributeSeats,
   prepareNextTableSession,
   prepareNextTableSessionWithSecureSeed,
   getSouthReturnChoices,
@@ -15,8 +23,11 @@ import {
   serializeTableSession,
   setHumanDisplayOrder,
   submitSouthReturn,
+  submitReturn,
   submitSouthTribute,
   submitTribute,
+  type HumanSeats,
+  type TableSession,
 } from "./table-session";
 
 describe("牌桌事件存档", () => {
@@ -373,3 +384,210 @@ describe("牌桌事件存档", () => {
     expect(exchanged.game.state.hands.north).toContain(returnedToNorth?.cardId);
   });
 });
+
+describe("多位真人的进贡与还贡", () => {
+  const SEATS = ["south", "east", "north", "west"] as const;
+
+  /** 直接结束第一局，按给定名次进入第二局。 */
+  function secondRound(
+    finished: readonly [Seat, Seat, Seat, Seat],
+    humanSeats: HumanSeats,
+  ): TableSession {
+    for (let seed = 0; seed < 64; seed += 1) {
+      const initial = createTableSession(seed);
+      const next = prepareNextTableSession(
+        {
+          ...initial,
+          game: {
+            ...initial.game,
+            state: { ...initial.game.state, completed: true, finished },
+          },
+          match: { ...initial.match, currentFinish: finished },
+        },
+        humanSeats,
+      );
+      // 跳过抗贡的牌。
+      if (next.match.tributePlan.obligations.length === 2) return next;
+    }
+    throw new Error("expected a dealt round with a double tribute");
+  }
+
+  function expectFullHands(session: TableSession): void {
+    const hands = SEATS.map((seat) => session.game.state.hands[seat]);
+    expect(hands.map((hand) => hand.length)).toEqual([27, 27, 27, 27]);
+    expect(new Set(hands.flat()).size).toBe(108);
+  }
+
+  test("每位真人各自选牌，机器人自动完成，顺序不影响结果", () => {
+    const humans: readonly Seat[] = ["south", "east", "west"];
+    const start = secondRound(["south", "north", "east", "west"], humans);
+    expect([...pendingTributeSeats(start)].sort()).toEqual(["east", "west"]);
+    const choice = (seat: Seat) => getTributeChoices(start, seat)[0];
+
+    const eastFirst = submitTribute(start, "east", choice("east"), humans);
+    expect(pendingTributeSeats(eastFirst)).toEqual(["west"]);
+    const both = submitTribute(eastFirst, "west", choice("west"), humans);
+    const westFirst = submitTribute(
+      submitTribute(start, "west", choice("west"), humans),
+      "east",
+      choice("east"),
+      humans,
+    );
+    expect(westFirst.game.state).toEqual(both.game.state);
+
+    // 北家是机器人，自动还贡；只剩南家本人。
+    expect(pendingTributeSeats(both)).toEqual(["south"]);
+    const returned = submitReturn(
+      both,
+      "south",
+      getReturnChoices(both, "south")[0],
+      humans,
+    );
+    expect(returned.match.tributePhase).toBe("ready");
+    expect(pendingTributeSeats(returned)).toEqual([]);
+    expectFullHands(returned);
+  });
+
+  test("没有真人参与贡牌时，全部自动完成并可直接出牌", () => {
+    const session = secondRound(["south", "north", "east", "west"], []);
+    expect(session.match.tributePhase).toBe("ready");
+    expectFullHands(session);
+  });
+
+  test("代替掉线真人选的牌，与机器人自己会选的一致", () => {
+    const finished = ["south", "north", "east", "west"] as const;
+    let session = secondRound(finished, SEATS);
+    for (let step = 0; step < 4; step += 1) {
+      const [seat] = pendingTributeSeats(session);
+      const choice = automatedTributeChoice(session, seat);
+      if (!choice) throw new Error("expected an automated choice");
+      session =
+        choice.kind === "tribute"
+          ? submitTribute(session, seat, choice.cardId, SEATS)
+          : submitReturn(session, seat, choice.cardId, SEATS);
+    }
+    expect(pendingTributeSeats(session)).toEqual([]);
+    expect(automatedTributeChoice(session, "south")).toBeUndefined();
+    expect(session.game.state).toEqual(secondRound(finished, []).game.state);
+  });
+});
+
+describe("打 A 过关与整场结束", () => {
+  const DOUBLE: readonly Seat[] = ["south", "north", "east", "west"];
+  const THIRD: readonly Seat[] = ["south", "east", "north", "west"];
+  const LAST: readonly Seat[] = ["south", "east", "west", "north"];
+  const EAST_SINGLE: readonly Seat[] = ["east", "south", "north", "west"];
+
+  /** 跳过出牌，直接给出这一局的名次。 */
+  const finishRound = (
+    session: TableSession,
+    finished: readonly Seat[],
+  ): TableSession => ({
+    ...session,
+    game: {
+      ...session.game,
+      state: { ...session.game.state, completed: true, finished },
+    },
+    match: { ...session.match, currentFinish: finished },
+  });
+  const playRounds = (...finishes: (readonly Seat[])[]): TableSession =>
+    finishes.reduce(
+      (session, finish) =>
+        prepareNextTableSession(finishRound(session, finish), []),
+      createTableSession(41),
+    );
+  /** 2 → 5 → 8 → J → A，轮到打南北的 A。 */
+  const atAce = () => playRounds(DOUBLE, DOUBLE, DOUBLE, DOUBLE);
+
+  test("升到 A 的那一局不算赢，必须再打 A 过关", () => {
+    const session = atAce();
+    expect(session.match).toMatchObject({
+      levelRank: "A",
+      levels: { northSouth: "A", eastWest: "2" },
+    });
+    expect(matchWinner(session)).toBeUndefined();
+  });
+
+  test.each([
+    ["头游加二游", DOUBLE],
+    ["头游加三游", THIRD],
+  ])("%s过 A：赢得整场，不能再发下一局或重开本局", (_, finish) => {
+    const won = finishRound(atAce(), finish);
+    expect(matchWinner(won)).toBe("northSouth");
+    expect(() => prepareNextTableSession(won)).toThrow("match is over");
+    expect(() => restartCurrentTableSession(won, 5)).toThrow("match is over");
+  });
+
+  test("头游加末游不算过：留在 A 接着打，次数不限，也不退回 2", () => {
+    let session = atAce();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const finished = finishRound(session, LAST);
+      expect(matchWinner(finished)).toBeUndefined();
+      session = prepareNextTableSession(finished, []);
+      expect(session.match).toMatchObject({
+        levelRank: "A",
+        levels: { northSouth: "A", eastWest: "2" },
+      });
+    }
+    expect(matchWinner(finishRound(session, THIRD))).toBe("northSouth");
+  });
+
+  test("对方主打时双上只是取回主打权，下一局再冲 A", () => {
+    const eastPlays = prepareNextTableSession(
+      finishRound(atAce(), EAST_SINGLE),
+      [],
+    );
+    expect(eastPlays.match).toMatchObject({
+      levelRank: "3",
+      levels: { northSouth: "A", eastWest: "3" },
+    });
+    const regained = finishRound(eastPlays, DOUBLE);
+    expect(matchWinner(regained)).toBeUndefined();
+    const next = prepareNextTableSession(regained, []);
+    expect(next.match.levelRank).toBe("A");
+    expect(matchWinner(finishRound(next, DOUBLE))).toBe("northSouth");
+  });
+
+  test("真实打到整场结束后存档，恢复出来仍是结束状态", () => {
+    let session = atAce();
+    for (let step = 0; !matchWinner(session); step += 1) {
+      if (step > 4_000) throw new Error("整场没有结束");
+      if (session.game.state.completed) {
+        session = prepareNextTableSession(session, []);
+        continue;
+      }
+      const action = chooseTableBotAction(session.game);
+      if (!action) throw new Error("没有可用动作");
+      const result = applyTableSessionAction(session, action);
+      if (!result.ok) throw new Error(result.code);
+      session = result.session;
+    }
+    const restored = restoreTableSession(serializeTableSession(session));
+    expect(matchWinner(restored)).toBe(matchWinner(session));
+    expect(restored.game.state.completed).toBe(true);
+  }, 60_000);
+});
+
+test("产品机器人连续打多局整场比赛：每步合法、含贡牌、不卡住、牌数守恒", () => {
+  let tributeRounds = 0;
+  for (const seed of [11, 12, 13, 14]) {
+    let session = createTableSession(seed);
+    for (let round = 0; round < 8; round += 1) {
+      const dealt = Object.values(session.game.state.hands);
+      expect(dealt.map((hand) => hand.length)).toEqual([27, 27, 27, 27]);
+      expect(new Set(dealt.flat()).size).toBe(108);
+      if (session.match.tributePlan.obligations.length > 0) tributeRounds += 1;
+      for (let step = 0; !session.game.state.completed; step += 1) {
+        if (step > 400) throw new Error(`seed ${seed} 第 ${round + 1} 局卡住`);
+        const action = chooseTableBotAction(session.game);
+        if (!action) throw new Error(`seed ${seed} 没有可用动作`);
+        const result = applyTableSessionAction(session, action);
+        if (!result.ok) throw new Error(`seed ${seed}：${result.code}`);
+        session = result.session;
+      }
+      if (matchWinner(session)) break;
+      session = prepareNextTableSession(session, []);
+    }
+  }
+  expect(tributeRounds).toBeGreaterThan(5);
+}, 60_000);

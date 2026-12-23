@@ -24,6 +24,7 @@ import {
   createTableSession,
   getSouthReturnChoices,
   getSouthTributeChoices,
+  matchWinner,
   prepareNextTableSession,
   restartCurrentTableSession,
   restoreTableSession,
@@ -56,6 +57,8 @@ import { appSettings } from "./app-settings";
 import { ActionControls } from "./components/table/ActionControls";
 import { CardFace, PlayerCardCount } from "./components/table/CardFace";
 import { HandView, type HandViewGroup } from "./components/table/HandView";
+import { MatchResult } from "./components/table/MatchResult";
+import { RulesDialog } from "./components/table/RulesDialog";
 import { PublicActions, type PublicActionView } from "./components/table/PublicActions";
 import { SeatView } from "./components/table/SeatView";
 import { TableView } from "./components/table/TableView";
@@ -151,6 +154,7 @@ function SoloApp({
   });
   const clearedTrickKeyRef = useRef<string | undefined>(undefined);
   const levelRank = game.levelRank ?? session.match.levelRank;
+  const winner = matchWinner(session);
   const finishIndex = (seat: Seat) => game.state.finished.indexOf(seat);
 
   useEffect(() => {
@@ -216,7 +220,7 @@ function SoloApp({
   }, [game, session]);
 
   useEffect(() => {
-    if (!game.state.completed) return;
+    if (!game.state.completed || winner) return;
     const timer = window.setTimeout(() => {
       try {
         setSession((current) => prepareNextTableSession(current));
@@ -227,7 +231,7 @@ function SoloApp({
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [clearSelection, game.state.completed]);
+  }, [clearSelection, game.state.completed, winner]);
 
   const hand = reconcileHumanDisplayOrder(
     session.humanDisplayOrder,
@@ -336,6 +340,7 @@ function SoloApp({
   const activeLevelTeam = levelTeam(session.match.previousFinish?.[0] ?? session.match.leader);
   const antiTributeProof = antiTributeReason(game, session.match.tributePlan.proof);
   const tributeHint = (() => {
+    if (winner) return "整场比赛结束。";
     if (!session.match.previousFinish) return "首局由南家先出";
     if (session.match.tributePlan.antiTribute)
       return `本局抗贡，无需进贡${antiTributeProof ? `（${antiTributeProof}）` : ""}`;
@@ -500,20 +505,16 @@ function SoloApp({
         <div className="game-title">
           <h1>单人本地掼蛋</h1>
           <span className="preview-profile" aria-label="机器人策略">
-            （策略：{TABLE_STRATEGY.name} {TABLE_STRATEGY.id}）
+            （策略：{TABLE_STRATEGY.id}）
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setRulesOpen((open) => !open)}
-          aria-expanded={rulesOpen}
-        >
+        <button type="button" onClick={() => setRulesOpen(true)} aria-haspopup="dialog">
           规则
         </button>
         <button type="button" onClick={restartMatch}>
           重新开赛
         </button>
-        <button type="button" onClick={restartCurrentRound}>
+        <button type="button" onClick={restartCurrentRound} disabled={winner !== undefined}>
           重开本局
         </button>
         <button
@@ -550,12 +551,7 @@ function SoloApp({
           <strong>{tributeHint}</strong>
         </section>
       ) : null}
-      {rulesOpen ? (
-        <aside aria-label="规则入口">
-          本局规则以项目的 <code>docs/resolved-rules.md</code>{" "}
-          为唯一口径；牌型与跟牌均由规则引擎判定。
-        </aside>
-      ) : null}
+      {rulesOpen ? <RulesDialog onClose={() => setRulesOpen(false)} /> : null}
       <TableView showAllHands={showAllHands} model={tableViewModel}>
         <section className="match-scoreboard" aria-label="赛局记分与贡牌">
           <span>我方</span>
@@ -639,7 +635,7 @@ function SoloApp({
           />
         </SeatView>
         <section className="table-info" aria-label="桌面信息">
-          <p>{`轮到：${seatName[game.state.current]}`}</p>
+          <p>{winner ? "整场比赛结束。" : `轮到：${seatName[game.state.current]}`}</p>
           <p>
             {game.state.highestSeat
               ? `当前牌由${seatName[game.state.highestSeat]}压住。`
@@ -688,6 +684,13 @@ function SoloApp({
           levelRank={levelRank}
           style={{ zIndex: recentActionLayers.get(HUMAN_SEAT) ?? 0 }}
         />
+        {winner ? (
+          <MatchResult won={winner === levelTeam(HUMAN_SEAT)}>
+            <button type="button" onClick={restartMatch}>
+              重新开赛
+            </button>
+          </MatchResult>
+        ) : null}
         {game.state.completed ? null : (
           <>
             <section className="human-seat" aria-label="你的手牌">
