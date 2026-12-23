@@ -1,213 +1,127 @@
-# Contributing to the Guandan Bot Strategy
+# Contributing
+
+[中文版](CONTRIBUTING_cn.md)
 
 Thanks for your interest in improving the project.
 
-The game engine, legal-action generation, card-type recognition and comparison rules are already largely implemented. The area where contributions are most welcome is **playing strategy**.
+The rules engine, game table and multiplayer mode are complete, and the bot strategy `tactical-v1` now has one consistent way of evaluating plays. Two kinds of contributions are most welcome: **hands where the bot's play felt wrong to a person**, and **strategy improvements that address a known limit**.
 
-The current strategic target is deliberately practical:
+The strategic target is deliberately practical:
 
-> Build a bot that plays approximately like a reasonable ordinary human Guandan player and avoids obvious strategic mistakes.
+> Play like a reasonable ordinary human Guandan player and avoid obvious mistakes.
 
-A perfect solver is not required.
+A perfect or tournament-level solver is not required.
 
-## 1. What We Are Looking For
+## 1. What Can Be Improved Now
 
-Useful contributions include:
+| Area               | Today                                                                                 | Wanted                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Human hand reviews | 18 fixed cases covering leads, follows, bombs and partnership                         | More positions judged by people, especially from the middle and end of a round    |
+| Endgame search     | Finishing only plans the bot's own order of plays, not how others respond             | A few steps of look-ahead on public information when few cards remain, still fast |
+| Tribute returns    | Always the lowest card (`table-session.ts`), outside the strategy                     | Keep the bot's own hand intact and avoid helping the receiver                     |
+| Reading the table  | Notes which plays each player declined to beat; does not model habits                 | Infer likely hand shapes of opponents and partner from public plays and passes    |
+| Measuring strength | Only against the old strategy: first place in 96.2% of 416 games (95% CI 94.3%–98.0%) | A method or data for comparing with human players                                 |
 
-- better hand-state evaluation;
-- candidate-action scoring;
-- lead-play decisions;
-- follow-play decisions;
-- control-card management;
-- bomb usage;
-- heart-level-card / wildcard decisions;
-- partnership strategy;
-- public opponent-threat evaluation;
-- endgame decisions;
-- benchmark hands and regression scenarios;
-- simulation and strategy-comparison tools;
-- lightweight search or look-ahead methods.
+**You do not need to write code.** If you play Guandan, one concrete hand with your reasoning is valuable. Section 5 explains what to include.
 
-Both **code contributions and strategy-design proposals** are welcome.
+## 2. How the Current Strategy Works
 
-If you understand Guandan strategy but do not want to implement the code, opening an issue with concrete hand examples and reasoning is useful.
+The code is in `packages/guandan-core/src/games/guandan/tactical/`:
 
-## 2. Strategy Design Principle
+| File                | Purpose                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `hand-planner.ts`   | Groups the hand into the cheapest set of plays, including wildcards and straight flushes |
+| `public-memory.ts`  | Estimates who can beat a play, from unseen cards and remaining-card counts               |
+| `candidates.ts`     | Generates reasonable plays directly from the hand, without listing every legal action    |
+| `evaluation.ts`     | Compares the position after each play                                                    |
+| `parameters.ts`     | All strength parameters                                                                  |
+| `tactical-bot.ts`   | Entry point: picks the best play and validates it through the rules engine               |
+| `tactical-cases.ts` | Fixed hand cases                                                                         |
 
-Please avoid solving individual problems only by adding increasingly specific special-case rules.
+Score of a play = −(cost still needed to empty the remaining hand) + Σ(probability that a seat wins the trick × value of that seat taking the lead). Blocking, partnership, bombs and finishing all come out of this formula.
 
-Where possible, strategy improvements should answer questions such as:
+The product calls the strategy from `table-controller.ts`. If it returns no legal action, the game falls back to the old strategy, `normal-vNext`, so play never stops.
 
-- What is the shape of the current hand?
-- How many reasonably playable turns may remain?
-- Which cards are liabilities?
-- Which cards are control resources?
-- What structures should be preserved?
-- What does this candidate action improve?
-- What future opportunities does this action sacrifice?
-- Is the opponent close to finishing?
-- Is the partner close to finishing?
-- Is preserving a resource more valuable than improving the route to going out?
+## 3. Hard Requirements
 
-The long-term goal is a strategy that evaluates the **consequence of a play**, rather than merely recognising that the play is legal.
+**Public information only.** You may use the bot's own hand, public plays and passes, remaining-card counts, partnership and the current table. Never read other players' hands, the deal order or the random seed.
 
-## 3. Hidden Information
+**Legal actions.** The strategy generates its own candidates and validates the choice with `recognizePatterns` and `validateAction`. Do not write a second set of hand-type or comparison rules inside the strategy.
 
-Strategy code must not use information that a real player would not know.
+**Deterministic.** The same position must give the same decision. Do not use `Math.random`, the system clock or caches that survive between decisions. If you need sampling, derive the seed from the public position.
 
-Do not inspect:
+**Fast enough for live play.** 95% of decisions within 100 ms and none above 300 ms, including hands with two heart level cards.
 
-- opponents' hidden hands;
-- future undealt information;
-- internal state that exposes hidden cards.
+**No patches for single hands.** The old strategy was replaced because its patches worked against each other. Improve the evaluation itself so that similar positions improve together, and never write a specific hand into the strategy.
 
-Strategy decisions should be based on:
+## 4. Keep Changes Focused
 
-- the bot's own hand;
-- legal actions;
-- public plays;
-- public remaining-card counts;
-- partnership;
-- current trick / table state;
-- other legitimately public information.
+Please do not mix a strategy pull request with changes to the UI, networking, multiplayer server, game rules or deployment, or with large refactors.
 
-## 4. Legal Actions
+If a rule really has to change, submit it separately: open an issue first, bump the rules version in `packages/guandan-core/src/metadata.ts`, and update the fixed rule cases. Single-player and multiplayer must use the same rules.
 
-A strategy's final action must be legal according to the game engine. The current strategy generates its own candidates and validates the choice with `recognizePatterns` and `validateAction`.
+## 5. How to Propose a Strategy Improvement
 
-Do not duplicate card legality or comparison rules inside strategy code unless there is a clear architectural reason.
+Please include at least one concrete hand:
 
-A strategy improvement must never trade game correctness for stronger play.
+- **Situation**: level rank, the bot's full hand, leading or following, cards on the table, remaining-card counts, and who the partner is;
+- **Current behaviour**: what the bot plays now;
+- **Expected behaviour**: what you would play; if several plays are reasonable, list them all;
+- **Reasoning**: for example, keeping control, leaving one fewer awkward single, finishing in two plays, or stopping an opponent who is almost out.
 
-Expected:
+In single-player mode, the "明牌" (show all hands) button reveals all four hands, which makes it easy to record a position. The bots cannot see them.
 
-- legal-action rate: 100%;
-- no invalid cards;
-- no impossible combinations;
-- no mutation of hidden game state.
+## 6. Tests
 
-## 5. Determinism
+Add your hand to `tactical/tactical-cases.ts`. A good case:
 
-Unless an experiment explicitly investigates stochastic play, strategy changes should preferably remain deterministic.
+1. fails before the change and passes after it;
+2. asserts only what a person would agree with (for example, "does not lead a bomb"), never a score;
+3. accepts every play that is reasonable.
 
-The same:
+Run the strategy tests:
 
-- hand;
-- table state;
-- public information;
-- legal actions
+```powershell
+npm.cmd --prefix frontend run test:core -- tactical
+```
 
-should produce the same decision.
+## 7. Evaluating a Strategy Change
 
-This makes strategy regression testing and seed-based comparisons much easier.
+1. **Fixed cases**: the target problem is solved and no other case gets worse;
+2. **Independent referee**: `npm.cmd --prefix frontend run test:core -- fair-play` confirms there are no illegal plays and no peeking;
+3. **Offline arena**:
 
-## 6. How to Propose a Strategy Improvement
+```powershell
+npm.cmd --prefix frontend run guandan:arena
+```
 
-Please include at least one concrete example.
+The current strategy already finishes first in over 96% of games against the old one, so that comparison no longer shows small gains. Register your version as a new strategy in `frontend/scripts/strategy-arena-strategies.ts` and play it directly against `tactical-v1`; for parameter-only changes, use `--a-parameters=file`. Do not accept a change on seeds that were used for tuning. See [`frontend/scripts/README.md`](frontend/scripts/README.md) (Chinese) for the options.
 
-A useful issue or pull request contains:
+4. **Human play**: in the end, the plays have to look reasonable to a person.
 
-**Situation**
+Win rate alone is not enough: a strategy can win a small sample and still make clearly poor plays.
 
-- level rank;
-- bot hand;
-- current trick or lead situation;
-- relevant remaining-card counts;
-- partner / opponent position.
+## 8. Other Approaches Are Welcome
 
-**Current behaviour**
+You are not limited to the current heuristic. Limited-depth search, Monte Carlo, opponent models based on public information, reinforcement learning and hybrids are all welcome. Keep the speed limits in section 3 in mind: a slightly stronger but very slow strategy is not suitable as the default bot.
 
-What does the bot currently play?
-
-**Expected behaviour**
-
-What would a reasonable human player probably play?
-
-**Reasoning**
-
-Why?
-
-For example:
-
-- preserves control;
-- avoids wasting a wildcard;
-- reduces difficult singles;
-- improves the remaining hand;
-- creates a two-turn finish;
-- avoids spending the highest bomb unnecessarily;
-- blocks an opponent who is close to going out.
-
-## 7. Tests
-
-Strategy changes should preferably add one or more deterministic regression scenarios.
-
-A good strategy test demonstrates:
-
-1. the relevant legal candidates exist;
-2. the old behaviour is undesirable;
-3. the proposed behaviour is reasonable;
-4. the selected action remains legal;
-5. the decision is deterministic.
-
-Avoid creating a test that only passes because the exact test hand was hard-coded into the strategy.
-
-## 8. Evaluating Strategy Changes
-
-A useful evaluation hierarchy is:
-
-1. **Fixed hand scenarios** — does the strategy solve the intended problem?
-2. **Regression tests** — did existing behaviour break?
-3. **Human review** — does the play look reasonable?
-4. **Seed-based simulation** — are there stability or performance regressions?
-5. **Larger statistical comparisons** — useful later, but not required for every contribution.
-
-Win rate alone is not sufficient evidence for a small strategy change.
-
-A strategy can win a small simulation sample while still making obviously poor decisions.
-
-## 9. Keep Changes Focused
-
-Please try to keep strategy pull requests focused.
-
-Avoid combining a strategy change with unrelated changes to:
-
-- UI;
-- networking;
-- multiplayer authority;
-- game rules;
-- deployment;
-- large refactors.
-
-A small, explainable strategy improvement with good test cases is easier to review than a complete rewrite.
-
-## 10. Alternative Strategy Approaches Are Welcome
-
-The project is open to approaches beyond the existing heuristic strategy.
-
-Examples include:
-
-- hand-value functions;
-- opportunity-cost models;
-- limited-depth look-ahead;
-- rule-based expert systems;
-- Monte Carlo approaches;
-- opponent-model approximations based only on public information;
-- reinforcement-learning experiments;
-- hybrid heuristic/search approaches.
-
-Please keep computational cost in mind. A strategy that is slightly stronger but requires extremely expensive search may not be suitable as the default bot.
-
-## 11. Pull Request Checklist
-
-Before submitting a strategy PR:
-
-- [ ] The action selected is always legal.
-- [ ] No opponent hidden cards are used.
-- [ ] The change addresses a clearly described strategy problem.
-- [ ] At least one concrete hand scenario demonstrates the improvement.
-- [ ] Existing strategy regression tests still pass.
-- [ ] The result is deterministic unless randomness is explicitly part of the experiment.
-- [ ] Performance remains suitable for interactive play.
-- [ ] The PR explains the strategic reasoning, not only the code change.
+## 9. Before You Submit
+
+The GitHub checks run only when `frontend/` changes and do not include the core tests, so please run these locally first:
+
+```powershell
+npm.cmd --prefix frontend run format:check
+npm.cmd --prefix frontend run typecheck
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend run test:core
+npm.cmd --prefix frontend run test:run
+```
+
+- [ ] At least one concrete hand shows the improvement.
+- [ ] The selected action is always legal, and no hidden cards are read.
+- [ ] The same position gives the same decision.
+- [ ] Speed meets the limits in section 3.
+- [ ] All checks above pass.
+- [ ] The pull request explains the strategic reasoning, not only the code change.
 
 Thanks for helping improve the Guandan bot.

@@ -2,7 +2,7 @@
 
 ## 状态
 
-P3-01 至 P3-10 已验收；P3-11 已完成自动验证，等待本地浏览器人工验收。目标是在不改变 `guandan-v5` 规则的前提下，提供一间房间 1–4 名真人、其余空座由 `normal-vNext` 控制的权威多人游戏；本阶段仅使用本地 Vite/Miniflare/SQLite Durable Object，不部署 Cloudflare。
+P3-01 至 P3-10 已验收；P3-11 的验收标准已于 2026-12-24 由 [多人游戏验收标准](../../../docs/multiplayer-acceptance.md) 取代。目标是在与单人模式共用同一套规则（现为 `guandan-v6`）的前提下，提供一间房间 1–4 名真人、其余空座由机器人 `tactical-v1` 控制的权威多人游戏；本阶段仅使用本地 Vite/Miniflare/SQLite Durable Object，不部署 Cloudflare。
 
 ## 入口
 

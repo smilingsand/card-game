@@ -17,7 +17,7 @@ npm.cmd run build
 
 ## P3 本地联调
 
-先在 `backend/` 按 `.dev.vars.example` 配置仅本机使用的邀请密钥，并启动本地 Wrangler：
+先在 `backend/` 按 `.dev.vars.example` 配置两个仅本机使用的密钥，并启动本地 Wrangler：
 
 ```powershell
 cd ..\backend
