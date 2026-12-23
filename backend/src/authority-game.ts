@@ -2,6 +2,7 @@ import {
   applyTableSessionAction,
   createTableSession,
   chooseTableBotAction,
+  chooseTableHintAction,
   formatCard,
   formatInterpretation,
   getLegalBotActions,
@@ -262,6 +263,11 @@ function view(
           cardIds: tributeChoices,
         }
       : undefined;
+  // 提示与机器人用同一策略，且只依据本人可见的信息；只发给轮到出牌的本人。
+  const hint =
+    includeLegalActions && !tributeAction && session.game.state.current === seat
+      ? chooseTableHintAction(session.game)
+      : undefined;
   return {
     ...(gameId ? { gameId } : {}),
     seat,
@@ -302,6 +308,7 @@ function view(
       includeLegalActions && session.game.state.current === seat
         ? getLegalBotActions(session.game)
         : [],
+    ...(hint ? { hintCardIds: hint.type === "play" ? hint.cardIds : [] } : {}),
     positions: {
       bottom: seat,
       left: upstream[seat],

@@ -108,14 +108,14 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "掼蛋游戏" })).toBeInTheDocument();
   });
 
-  it("牌桌只展示 normal-vNext 策略", async () => {
+  it("牌桌展示当前策略的名称", async () => {
     render(<App initialMode="solo" storage={memoryStorage()} />);
     await waitFor(() =>
-      expect(screen.getByLabelText("机器人策略")).toHaveTextContent("normal-vNext")
+      expect(screen.getByLabelText("机器人策略")).toHaveTextContent("牌友 tactical-v1")
     );
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("机器人决策耗时")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("normal-vNext 决策诊断")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("机器人决策诊断")).not.toBeInTheDocument();
   });
 
   it("机器人等待出牌时不额外显示 thinking 提示", async () => {
@@ -130,7 +130,7 @@ describe("App", () => {
     render(
       <App initialMode="solo" storage={memoryStorage(serializeTableSession(afterSouth.session))} />
     );
-    expect(screen.queryByText("normal-vNext 正在思考…")).not.toBeInTheDocument();
+    expect(screen.queryByText(/正在思考/)).not.toBeInTheDocument();
   });
 
   it("牌桌提供独立的响应式布局边界", async () => {

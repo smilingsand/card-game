@@ -1,4 +1,8 @@
-import { botThinkDelayMs, type Seat } from "@card-game/guandan-core";
+import {
+  botThinkDelayMs,
+  TABLE_STRATEGY,
+  type Seat,
+} from "@card-game/guandan-core";
 
 export interface RoomEnv {
   readonly AUTHORITY_GAME: DurableObjectNamespace;
@@ -243,7 +247,7 @@ export class RoomDurableObject {
           : {
               seat: row.seat,
               controller: "bot",
-              strategy: "normal-vNext",
+              strategy: TABLE_STRATEGY.id,
               ready: true,
             },
       ),
@@ -1059,7 +1063,7 @@ export class RoomDurableObject {
         // created for the former generation may survive this human action.
         this.clearBotTask();
         // Reconciliation only records the next bot task here; its scheduled
-        // time is always in the future, so it cannot execute normal-vNext in
+        // time is always in the future, so it cannot execute the bot strategy in
         // this human request.  Await it instead of racing a background
         // waitUntil reconciliation with a second raw setAlarm call.  That race
         // can cancel the Durable Object alarm and leave a bot turn stranded.

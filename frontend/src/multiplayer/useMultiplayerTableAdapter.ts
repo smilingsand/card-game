@@ -89,6 +89,9 @@ export function useMultiplayerTableAdapter({
   const handIds = useMemo(() => game.hand.map((card) => card.id), [game.hand]);
   const { selectedCardIds, clearSelection, toggleCard } = useCardSelection(handIds);
   const [displayOrder, setDisplayOrder] = useState<readonly string[]>();
+  // 建议过牌的提示只在当前这一手有效。
+  const turnKey = `${game.gameId ?? "current"}:${game.eventSequence}`;
+  const [passHintKey, setPassHintKey] = useState<string>();
   const draggingCardId = useRef<string | undefined>(undefined);
   const staleSelection = useRef<string | undefined>(undefined);
   const tributeAction = game.tributeAction;
@@ -198,11 +201,10 @@ export function useMultiplayerTableAdapter({
       if (!isActionPending && canPass) onSubmitPass();
     },
     onHint: () => {
-      const hint = game.legalActions?.find((action) => action.type === "play");
-      if (hint?.type === "play") {
-        clearSelection();
-        hint.cardIds.forEach((cardId) => toggleCard(cardId, true));
-      }
+      if (!game.hintCardIds) return;
+      clearSelection();
+      game.hintCardIds.forEach((cardId) => toggleCard(cardId, true));
+      setPassHintKey(game.hintCardIds.length === 0 ? turnKey : undefined);
     },
     onReorderCard: moveCard,
     onChangeLayout
@@ -228,7 +230,7 @@ export function useMultiplayerTableAdapter({
       ? selectedCardIds.length === 1 && tributeAction.cardIds.includes(selectedCardIds[0])
       : canAct && selectedCardIds.length > 0,
     canPass,
-    canHint: canAct && game.legalActions?.some((action) => action.type === "play") === true,
+    canHint: canAct && game.hintCardIds !== undefined,
     isActionPending,
     playerNames: playerNames(seats),
     gamePhase: game.finished?.length === 4 ? "completed" : "playing",
@@ -276,7 +278,9 @@ export function useMultiplayerTableAdapter({
         : !canAct
           ? `等待${model.playerNames[game.current]}出牌。`
           : selectedCardIds.length === 0
-            ? "请选择要出的牌。"
+            ? passHintKey === turnKey
+              ? "提示：建议过牌。"
+              : "请选择要出的牌。"
             : `已选择 ${selectedCardIds.length} 张牌，可以提交给服务端判定。`
   };
 }

@@ -9,9 +9,9 @@ const room: RoomProjection = {
   phase: "lobby",
   seats: [
     { seat: "south", controller: "human", displayName: "曹操", ready: false, isHost: true },
-    { seat: "east", controller: "bot", strategy: "normal-vNext", ready: true },
-    { seat: "north", controller: "bot", strategy: "normal-vNext", ready: true },
-    { seat: "west", controller: "bot", strategy: "normal-vNext", ready: true }
+    { seat: "east", controller: "bot", strategy: "tactical-v1", ready: true },
+    { seat: "north", controller: "bot", strategy: "tactical-v1", ready: true },
+    { seat: "west", controller: "bot", strategy: "tactical-v1", ready: true }
   ]
 };
 

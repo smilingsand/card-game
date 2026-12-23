@@ -26,10 +26,12 @@ import {
 
 const SEATS: readonly Seat[] = ["east", "south", "west", "north"];
 const INITIAL_LEVEL_RANK = "2" as const;
-/** 对外协议和界面沿用的策略名称；实际出牌策略见 ACTIVE_STRATEGY。 */
-export type TableStrategyProfile = "normal-vNext";
-/** 机器人和提示实际使用的出牌策略；改成 "normal-vNext" 即可整体切回旧策略。 */
-const ACTIVE_STRATEGY = "tactical-v1" as "tactical-v1" | "normal-vNext";
+/**
+ * 单机、联机和提示共用的出牌策略。id 用于协议和代码，name 用于界面。
+ * 旧策略 normal-vNext 只作离线对照，以及新策略意外给不出合法动作时的兜底。
+ */
+export const TABLE_STRATEGY = { id: "tactical-v1", name: "牌友" } as const;
+export type TableStrategyProfile = typeof TABLE_STRATEGY.id;
 
 export interface NormalVNextPreviewDiagnostic {
   readonly action: TurnAction;
@@ -248,9 +250,7 @@ function chooseTacticalDecision(game: TableGame) {
 /** 新策略给不出合法动作时退回旧策略，保证牌局不中断。 */
 export function chooseTableStrategicDecision(game: TableGame) {
   return (
-    (ACTIVE_STRATEGY === "tactical-v1"
-      ? chooseTacticalDecision(game)
-      : undefined) ??
+    chooseTacticalDecision(game) ??
     chooseNormalVNextBotAction(
       createTableBotView(game, getLegalBotActions(game)),
     )

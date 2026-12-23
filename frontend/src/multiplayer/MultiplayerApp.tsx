@@ -14,6 +14,7 @@ import {
   groupOrderedDisplayCards,
   moveHumanDisplayCard,
   reconcileHumanDisplayOrder,
+  TABLE_STRATEGY,
   type Card,
   type Seat
 } from "@card-game/guandan-core";
@@ -422,6 +423,9 @@ export function MultiplayerApp({
       <header>
         <div className="game-title">
           <h1>多人联网掼蛋</h1>
+          <span className="preview-profile" aria-label="机器人策略">
+            （策略：{TABLE_STRATEGY.name} {TABLE_STRATEGY.id}）
+          </span>
         </div>
         <button
           type="button"

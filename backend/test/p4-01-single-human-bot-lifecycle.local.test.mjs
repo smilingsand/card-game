@@ -596,3 +596,31 @@ test("P4-01: 高频个人投影刷新按身份限流，不会耗尽通用 30/min
     await instance.dispose();
   }
 }, 60_000);
+
+test("P8：轮到真人时服务端用机器人同款策略给出提示，且只含本人手牌", async () => {
+  const instance = await runtime(fixtureSeeds[0][1]);
+  try {
+    let hinted = 0;
+    // 首出者随机；轮到真人时必有建议，没轮到时不得下发。
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const { roomId, cookie } = await startSouthHuman(instance, Date.now());
+      const response = await instance.dispatchFetch(
+        `https://local.test/v1/rooms/${roomId}/game-view`,
+        { headers: { cookie } },
+      );
+      expect(response.status).toBe(200);
+      const view = await response.json();
+      if (view.current !== "south") {
+        expect(view.hintCardIds).toBeUndefined();
+        continue;
+      }
+      hinted += 1;
+      const own = new Set(view.hand.map((card) => card.id));
+      expect(view.hintCardIds.length).toBeGreaterThan(0);
+      expect(view.hintCardIds.every((id) => own.has(id))).toBe(true);
+    }
+    expect(hinted).toBeGreaterThan(0);
+  } finally {
+    await instance.dispose();
+  }
+}, 60_000);

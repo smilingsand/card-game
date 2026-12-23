@@ -7,8 +7,8 @@ import { projectSeatsForViewer } from "./seat-projection";
 const seats: RoomProjection["seats"] = [
   { seat: "south", controller: "human", displayName: "南", ready: true },
   { seat: "east", controller: "human", displayName: "东", ready: true },
-  { seat: "north", controller: "bot", strategy: "normal-vNext", ready: true },
-  { seat: "west", controller: "bot", strategy: "normal-vNext", ready: true }
+  { seat: "north", controller: "bot", strategy: "tactical-v1", ready: true },
+  { seat: "west", controller: "bot", strategy: "tactical-v1", ready: true }
 ];
 
 const game: GameProjection = {
@@ -67,6 +67,37 @@ function renderTable(onPlay = vi.fn(), actionPending = false) {
 }
 
 describe("共享多人牌桌适配器", () => {
+  const renderHint = (hintCardIds?: readonly string[]) => {
+    render(
+      <MultiplayerTable
+        game={{ ...game, hintCardIds }}
+        seats={seats}
+        handLayout="stacked"
+        actionPending={false}
+        notice=""
+        onPlay={vi.fn()}
+        onPass={vi.fn()}
+      />
+    );
+    return screen.getByRole("button", { name: "提示" });
+  };
+
+  it("提示采用服务端的策略建议，而不是第一个合法出法", () => {
+    fireEvent.click(renderHint(["king-spade", "king-heart"]));
+    expect(screen.getByRole("button", { name: /♠K/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /♥K/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /♠9/ })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("策略建议过牌时明确说明，不选中任何牌", () => {
+    fireEvent.click(renderHint([]));
+    expect(screen.getByText("提示：建议过牌。")).toBeInTheDocument();
+  });
+
+  it("服务端没有给出建议时不能点提示", () => {
+    expect(renderHint(undefined)).toBeDisabled();
+  });
+
   it("清墩前短暂显示最后三家不要，并在结束后恢复领出操作", () => {
     vi.useFakeTimers();
     try {
@@ -217,9 +248,9 @@ describe("共享多人牌桌适配器", () => {
   it("renders every public action in the active trick and names only the highest play", () => {
     const botSeats: RoomProjection["seats"] = [
       { seat: "south", controller: "human", displayName: "曹操", ready: true },
-      { seat: "east", controller: "bot", strategy: "normal-vNext", ready: true },
-      { seat: "north", controller: "bot", strategy: "normal-vNext", ready: true },
-      { seat: "west", controller: "bot", strategy: "normal-vNext", ready: true }
+      { seat: "east", controller: "bot", strategy: "tactical-v1", ready: true },
+      { seat: "north", controller: "bot", strategy: "tactical-v1", ready: true },
+      { seat: "west", controller: "bot", strategy: "tactical-v1", ready: true }
     ];
     render(
       <MultiplayerTable

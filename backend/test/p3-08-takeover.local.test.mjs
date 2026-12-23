@@ -87,7 +87,7 @@ afterEach(async () => {
   );
 });
 
-test("P3-08: 本回合断线满十秒只在动作边界由 normal-vNext 托管，重连仍取得原个人投影", async () => {
+test("P3-08: 本回合断线满十秒只在动作边界由机器人托管，重连仍取得原个人投影", async () => {
   const runtime = await createRuntime();
   try {
     const base = Date.now();

@@ -73,7 +73,7 @@ Strategy decisions should be based on:
 
 ## 4. Legal Actions
 
-Strategy code should select from the legal actions supplied by the game engine.
+A strategy's final action must be legal according to the game engine. The current strategy generates its own candidates and validates the choice with `recognizePatterns` and `validateAction`.
 
 Do not duplicate card legality or comparison rules inside strategy code unless there is a clear architectural reason.
 

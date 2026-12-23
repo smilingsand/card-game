@@ -1,4 +1,4 @@
-import type { Card, Event, Seat, TurnAction } from "@card-game/guandan-core";
+import type { Card, Event, Seat, TableStrategyProfile, TurnAction } from "@card-game/guandan-core";
 
 export const MULTIPLAYER_PROTOCOL_VERSION = "p3-ws-v1";
 const HEARTBEAT_INTERVAL_MS = 10_000;
@@ -8,7 +8,7 @@ export interface RoomSeatProjection {
   readonly seat: Seat;
   readonly controller: "human" | "bot";
   readonly displayName?: string;
-  readonly strategy?: "normal-vNext";
+  readonly strategy?: TableStrategyProfile;
   readonly ready: boolean;
   readonly isHost?: boolean;
 }
@@ -73,6 +73,8 @@ export interface GameProjection {
   };
   /** Present only for the authenticated viewer while it is their turn. */
   readonly legalActions?: readonly TurnAction[];
+  /** 服务端用机器人同款策略给本人的出牌建议；空数组表示建议过牌。 */
+  readonly hintCardIds?: readonly string[];
 }
 
 export interface MultiplayerClient {

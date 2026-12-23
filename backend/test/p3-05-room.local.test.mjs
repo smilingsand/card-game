@@ -70,7 +70,7 @@ afterEach(async () => {
   );
 });
 
-test("P3-05: 受控房间以 1–4 真人和 normal-vNext 空座开始，且不泄露权威状态", async () => {
+test("P3-05: 受控房间以 1–4 真人和机器人空座开始，且不泄露权威状态", async () => {
   const runtime = await createRuntime();
   try {
     const host = await identity(runtime, "10.0.1.1");
@@ -93,7 +93,7 @@ test("P3-05: 受控房间以 1–4 真人和 normal-vNext 空座开始，且不�
         }),
         expect.objectContaining({
           controller: "bot",
-          strategy: "normal-vNext",
+          strategy: "tactical-v1",
         }),
       ]),
     );
@@ -392,7 +392,7 @@ test("P3-05: 开始矩阵覆盖 1、2、3、4 名真人", async () => {
       expect(
         room.seats.filter(
           (seat) =>
-            seat.controller === "bot" && seat.strategy === "normal-vNext",
+            seat.controller === "bot" && seat.strategy === "tactical-v1",
         ),
       ).toHaveLength(4 - playerCount);
     }

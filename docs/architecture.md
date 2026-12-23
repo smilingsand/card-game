@@ -4,10 +4,10 @@
 
 本地多人仍遵循 `Vite → Wrangler Worker → SQLite-backed Durable Object` 的权威边界。浏览器默认显示首页；多人客户端只持有自己的个人投影。牌桌“退出”仅改变本地展示状态，返回房间大厅并抑制旧的实时投影；“继续游戏”必须重新向 Authority 读取个人 `game-view`。大厅右上角退出才改变服务端生命周期：房主关闭整个房间，非房主仅断开自己的 presence/WebSocket。关闭房间会协调清理 Room、Authority 与 Realtime 的持久状态和本地 alarm/task，且向在线客户端广播 `roomClosed`。完整决策见 `proj-info/adr/ADR-0034-p4-explicit-room-exit-and-resume.md`。
 
-## 当前实现状态（P2 已交付；P7 策略收敛已发布）
+## 当前实现状态（P2 已交付；P8 机器人策略「牌友」已启用）
 
-- 浏览器应用位于 `frontend/`，使用 React、TypeScript、Vite。当前 Vercel Production 采用在完整工作区本地构建后的预构建静态输出发布；项目尚未连接 GitHub。若后续启用 Git 自动部署，须从仓库根目录安装工作区依赖，并配置构建命令 `npm --prefix frontend run build`、输出目录 `frontend/dist`，不能只将 `frontend/` 子目录交给远端构建。
-- 当前实现为 1 名人类南家与 3 个 normal-vNext 机器人的本地掼蛋；规则版本为 `guandan-v5`，存档 schema 为 4。P7-00 至 P7-23 已合入 `main` 并于 2026-08-27 完成 Vercel Preview/Production 验收，不改变规则或存档版本；旧规则/存档不做静默迁移。
+- 浏览器应用位于 `frontend/`，使用 React、TypeScript、Vite。Vercel 项目 `wentop/card-game` 已连接 GitHub 仓库：推送 `main` 会自动构建并更新 Production（`https://card-game-wentop.vercel.app`）。项目 Root Directory 为 `frontend`，构建时需能取得仓库内的工作区包 `packages/guandan-core`。
+- 当前实现为 1 名人类南家与 3 个机器人的本地掼蛋，机器人使用策略「牌友」（`tactical-v1`）；规则版本为 `guandan-v5`，存档 schema 为 4。P8 只更换出牌策略，不改变规则或存档版本；旧规则/存档不做静默迁移。
 - 连续多局状态（双方等级、局号、进贡阶段、贡/还贡和首出者）由 `TableSession` 的版本化事件流与快照保存；手动理牌仅为南家的显示偏好，不属于规则事实。
 - P2 不引入后端、账号或多人联网；P3 建立本地权威服务端，但公网部署仍需 P3-12。根目录 `settings.ini` 默认禁用多人入口，以支持单人 Vercel 发布。
 
@@ -55,7 +55,9 @@ backend(P3) ──> games/guandan engine + platform
 - `engine/` 必须是确定性 reducer：`state + action -> nextState / validation error`。
 - 客户端仅持有自己手牌和公共投影；服务器完整状态只在 P3 引入。
 - 机器人输入是 `BotView`（自己的手牌 + 公开事件 + 合法动作），类型上不暴露对手手牌。
-- normal-vNext 只从 `BotView` 的己方手牌、公开事件、剩余张数和完整合法动作进行评分。它已接入公开 observation、己方路线、协同/炸弹经济、普通争牌和公开残局判断；天然四张及以上同点数炸弹绝不拆分。规则层仍负责动作合法性。策略观察模型详见 ADR-0035，产品策略替换边界见 ADR-0024。
+- 出牌策略「牌友」（`packages/guandan-core/src/games/guandan/tactical/`）只读取本人手牌、公开事件、剩余张数和桌面当前最大的牌。它自行生成候选，不依赖耗时的全量合法动作枚举；选定的动作仍须经 `recognizePatterns` 和 `validateAction` 校验，规则层保持唯一裁决。
+- 单机、联机机器人和两种模式的提示都经 `table-controller.ts` 的同一入口。联机提示由权威服务端计算，以可选字段 `hintCardIds` 只发给轮到出牌的本人；空数组表示建议过牌。
+- 旧策略 normal-vNext 保留作离线对照，并在新策略给不出合法动作时兜底。
 
 ## 最小领域接口
 

@@ -26,30 +26,20 @@ The public Vercel deployment currently provides **single-player only**. The repo
 
 ## Bot Strategy Status
 
-All bots used in actual gameplay currently use `normal-vNext`.
+Bots in both single-player and multiplayer games use the **牌友 ("Card Buddy")** strategy, id `tactical-v1`. The Hint button uses it too. It replaces `normal-vNext`, which is kept only as an offline baseline and as a safety fallback.
 
-The bot chooses from legal actions based on:
+The bot uses only what a real player can see: its own hand, cards already played, remaining-card counts, and the current trick. It does **not** inspect hidden cards in other players' hands.
 
-- its own hand;
-- public cards already played;
-- remaining-card counts for each seat;
-- current table/trick state;
-- the legal actions supplied by the rules engine.
+It decides in four steps:
 
-It does **not** inspect hidden cards in other players' hands.
+1. **Group the hand** into the cheapest set of plays;
+2. **Track public cards** to estimate who can beat a given play;
+3. **Compare the position after each candidate play**, weighing blocking, partnership, bomb timing and finishing together;
+4. **Validate** the chosen action through the rules engine.
 
-The current strategy is still a relatively basic heuristic strategy. It can handle common follow-play decisions, some structure protection, partner pass behaviour, and some endgame blocking, but it has not yet reached the level of a mature human Guandan player.
+In 416 offline games (each deal played twice with sides swapped), it finished first in 96.2% of games against the old strategy (95% CI 94.3%–98.0%), with 95% of decisions under 10 ms. This shows it is clearly stronger than the old bot, not that it matches a skilled human.
 
-Typical remaining weaknesses include:
-
-- evaluating a move locally without sufficiently considering the quality of the remaining hand;
-- poor opportunity-cost decisions;
-- spending strong control cards too early;
-- using a valuable heart level card as a wildcard for a low-value combination;
-- using a very strong bomb when a cheaper alternative would be sufficient;
-- leading powerful structures too early without considering their future control value;
-- protecting weak structures at the cost of more valuable cards;
-- choosing technically legal but strategically unnatural plays.
+Known limits: no endgame search, no modelling of individual opponents' habits, and tribute returns always use the lowest card. See the [strategy notes (Chinese)](docs/基础机器人策略说明_V2.md) and the [arena scripts](frontend/scripts/README.md).
 
 ## 🤖 Bot Strategy Contributions Welcome
 

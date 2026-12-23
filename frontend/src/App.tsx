@@ -16,6 +16,7 @@ import {
   formatCard,
   formatInterpretation,
   getSelectedPlayActions,
+  TABLE_STRATEGY,
   type TableGame
 } from "@card-game/guandan-core";
 import {
@@ -483,7 +484,7 @@ function SoloApp({
     onHint: () => {
       const hint = chooseTableHintAction(game);
       if (!hint || hint.type !== "play") {
-        setMessage("规则引擎没有提供可提示的出牌。");
+        setMessage(hint ? "提示：建议过牌。" : "规则引擎没有提供可提示的出牌。");
         return;
       }
       setSelectedCardIds(hint.cardIds);
@@ -499,7 +500,7 @@ function SoloApp({
         <div className="game-title">
           <h1>单人本地掼蛋</h1>
           <span className="preview-profile" aria-label="机器人策略">
-            （策略：普通 normal-vNext）
+            （策略：{TABLE_STRATEGY.name} {TABLE_STRATEGY.id}）
           </span>
         </div>
         <button

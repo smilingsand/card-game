@@ -352,7 +352,7 @@ test("P3-11: 四个逻辑座位各三次断线、超时、托管与恢复只在�
         ).toBeGreaterThan(beforeReplay.eventCount);
         assertSafe(takeoverView);
         // A connected player that exceeds the 30-second turn deadline is also
-        // controlled by normal-vNext, then regains the original controller/seat.
+        // controlled by the bot strategy, then regains the original controller/seat.
         expect(
           (
             await post(
