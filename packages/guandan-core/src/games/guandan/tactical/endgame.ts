@@ -27,6 +27,8 @@ const INDIFFERENT = 8;
 const FINE_NODES = 500;
 /** 总剩牌不超过它时考虑全部出法，否则只考虑不拆散手牌的出法。 */
 const FULL_CARDS = 20;
+/** 总剩牌超过它时，假设牌面之间差别大，按误差给已有得分加权。 */
+const NOISY_CARDS = 30;
 
 /** 列出并筛选一种出法的耗时，折合成展开多少个局面。 */
 const MOVE_COST = 30;
@@ -67,7 +69,9 @@ export function solveOptions(
   const { unseen } = memory;
   // 公开记录不全时张数对不上，无法假设出完整的手牌。
   if (unseen.size !== counts[0] + counts[1] + counts[2]) return undefined;
-  const large = hand.size + unseen.size > FULL_CARDS;
+  const total = hand.size + unseen.size;
+  const large = total > FULL_CARDS;
+  const doubt = total > NOISY_CARDS ? settings.endgameNoise : 0;
   const planner = large
     ? new HandPlanner(levelIndex, uniformGroupCosts())
     : undefined;
@@ -117,7 +121,12 @@ export function solveOptions(
       active.forEach((index, at) => (row[index] = values[at]));
       rows.push(row);
       if (values.some((value) => value !== values[0])) differs = true;
-      active = contenders(rows, active, priors, settings.endgamePrior);
+      active = contenders(
+        rows,
+        active,
+        priors,
+        settings.endgamePrior + doubt * noise(rows, active),
+      );
     } else failed += 1;
     budget -= solver.visited;
     if (budget <= 0 || active.length === 1) break;
@@ -125,15 +134,31 @@ export function solveOptions(
     if (!differs && rows.length >= INDIFFERENT) return undefined;
   }
   if (rows.length < FEWEST_WORLDS) return undefined;
+  const priorWeight = settings.endgamePrior + doubt * noise(rows, active);
   return priors.map((prior, index) =>
     active.includes(index)
-      ? average(rows, index) + settings.endgamePrior * prior
+      ? average(rows, index) + priorWeight * prior
       : Number.NEGATIVE_INFINITY,
   );
 }
 
 const average = (rows: readonly (readonly number[])[], index: number) =>
   rows.reduce((sum, row) => sum + row[index], 0) / rows.length;
+
+/** 候选之间差距的误差平方，取各候选与第一个的平均；只剩一个候选时为 0。 */
+function noise(
+  rows: readonly (readonly number[])[],
+  active: readonly number[],
+): number {
+  const [first, ...others] = active;
+  if (others.length === 0) return 0;
+  let sum = 0;
+  for (const index of others) {
+    const mean = average(rows, index) - average(rows, first);
+    for (const row of rows) sum += (row[index] - row[first] - mean) ** 2;
+  }
+  return sum / others.length / rows.length ** 2;
+}
 
 /** 去掉已明显落后于当前第一名的候选，把计算量留给难分高下的几个。 */
 function contenders(
