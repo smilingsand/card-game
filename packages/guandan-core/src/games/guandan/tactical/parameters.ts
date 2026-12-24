@@ -65,6 +65,9 @@ export interface TacticalParameters {
   readonly worlds: number;
   /** 评估得分每相差 1，相当于推演结果相差多少级。 */
   readonly priorWeight: number;
+  /** 终局估值与简化打法推演各占的权重；0 表示不用。 */
+  readonly valueWeight: number;
+  readonly playoutWeight: number;
   /** 头游本身（相对于升级数）的额外权重。 */
   readonly headBonus: number;
   /** 推演中各家用炸弹拦截的意愿：对手剩 5 张内 / 10 张内 / 自己手数少 / 平时。 */
@@ -116,7 +119,9 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   bombWillNear: 0.809,
   passTrust: 0.207,
   worlds: 0,
-  priorWeight: 2,
+  priorWeight: 1,
+  valueWeight: 1,
+  playoutWeight: 0,
   headBonus: 1,
   simBombUrgent: 0.95,
   simBombNear: 0.55,

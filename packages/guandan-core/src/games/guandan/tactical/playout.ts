@@ -10,12 +10,12 @@ import type { PlanGroup } from "./hand-planner";
 import type { TacticalParameters } from "./parameters";
 import type { Play } from "./public-memory";
 
-const SINGLE = 0;
-const PAIR = 1;
-const TRIPLE = 2;
-const FULL = 3;
-const BOMB = 7;
-const TYPE_CODE: Readonly<Record<PatternType, number>> = {
+export const SINGLE = 0;
+export const PAIR = 1;
+export const TRIPLE = 2;
+export const FULL = 3;
+export const BOMB = 7;
+export const TYPE_CODE: Readonly<Record<PatternType, number>> = {
   single: SINGLE,
   pair: PAIR,
   triple: TRIPLE,
@@ -32,19 +32,35 @@ const TYPE_SIZE = [1, 2, 3, 5, 6, 6, 5];
 const LEAD_BIAS = [0, 0, 0.5, -2, -2.5, -3, -2];
 
 /** 普通手牌：类型 * 32 + 比较值，三带二另记所带对子的比较值。 */
-const encode = (type: number, strength: number, pair = 0) =>
+export const encode = (type: number, strength: number, pair = 0) =>
   pair * 1024 + type * 32 + strength;
-const typeOf = (group: number) => (group >> 5) & 31;
-const strengthIn = (group: number) => group & 31;
+export const groupType = (group: number) => (group >> 5) & 31;
+export const groupStrength = (group: number) => group & 31;
 
 /** 炸弹的可比较大小；同花顺介于五张和六张之间。 */
-const bombPower = (type: PatternType, size: number, strength: number) =>
+export const bombPower = (type: PatternType, size: number, strength: number) =>
   (type === "four-jokers" ? 100 : type === "straight-flush" ? 55 : size * 10) *
     32 +
   strength;
 const bombSize = (power: number) => {
   const tier = power >> 5;
   return tier === 100 ? 4 : tier === 55 ? 5 : tier / 10;
+};
+
+export const bombPowerOf = (play: Play) =>
+  bombPower(play.type, play.size, play.strength);
+/** 炸弹分档：四张、五张、同花顺、六张、更多、四王。 */
+export const bombTierOf = (power: number) => {
+  const tier = power >> 5;
+  return tier === 100
+    ? 5
+    : tier === 55
+      ? 2
+      : tier <= 50
+        ? tier / 10 - 4
+        : tier === 60
+          ? 3
+          : 4;
 };
 
 /** 一家的手牌：分好的各手牌与炸弹（从小到大）。 */
@@ -139,7 +155,7 @@ export class Playout {
     this.strength = !current
       ? 0
       : this.type === BOMB
-        ? bombPower(current.type, current.size, current.strength)
+        ? bombPowerOf(current)
         : current.strength;
     this.holder = start.holder;
     let passes = start.passes;
@@ -193,8 +209,8 @@ export class Playout {
   private playGroup(seat: number, index: number): void {
     const group = this.groups[seat][index];
     this.groups[seat].splice(index, 1);
-    this.type = typeOf(group);
-    this.strength = strengthIn(group);
+    this.type = groupType(group);
+    this.strength = groupStrength(group);
     this.cards[seat] -= TYPE_SIZE[this.type];
   }
 
@@ -230,8 +246,8 @@ export class Playout {
     let best = Infinity;
     let choice = 0;
     for (let index = 0; index < groups.length; index += 1) {
-      const type = typeOf(groups[index]);
-      const strength = strengthIn(groups[index]);
+      const type = groupType(groups[index]);
+      const strength = groupStrength(groups[index]);
       const size = TYPE_SIZE[type];
       let score = strength + LEAD_BIAS[type] + dice.next() * 1.5;
       if (size === foe) score += type === SINGLE ? 40 - 2 * strength : 14;
@@ -256,7 +272,7 @@ export class Playout {
     if (type !== BOMB)
       for (let index = 0; index < groups.length; index += 1) {
         const group = groups[index];
-        if (typeOf(group) === type && strengthIn(group) > strength) {
+        if (groupType(group) === type && groupStrength(group) > strength) {
           found = index;
           break;
         }
@@ -268,7 +284,7 @@ export class Playout {
     if (holder === (seat ^ 2)) {
       if (this.cards[holder] === 0 || this.cards[holder] <= 4) return false;
       if (found < 0 || strength >= 11) return false;
-      const value = strengthIn(groups[found]);
+      const value = groupStrength(groups[found]);
       if (value > 13 || (type > FULL && dice.next() < 0.6)) return false;
       this.playGroup(seat, found);
       return true;
@@ -321,8 +337,8 @@ export class Playout {
     if (dice.next() >= will) return false;
     for (let index = 0; index < groups.length; index += 1) {
       const group = groups[index];
-      const value = strengthIn(group);
-      const from = typeOf(group);
+      const value = groupStrength(group);
+      const from = groupType(group);
       if (value <= strength) continue;
       if (type === SINGLE) {
         if ((from !== PAIR && from !== TRIPLE) || value < 12) continue;
@@ -339,7 +355,7 @@ export class Playout {
         insert(groups, encode(PAIR, group >> 10));
       } else {
         if (from !== TRIPLE) continue;
-        const pair = groups.findIndex((item) => typeOf(item) === PAIR);
+        const pair = groups.findIndex((item) => groupType(item) === PAIR);
         if (pair < 0) return false;
         groups.splice(Math.max(index, pair), 1);
         groups.splice(Math.min(index, pair), 1);
@@ -356,7 +372,7 @@ export class Playout {
 /** 与“大概率收得回牌权”的门槛相比高出多少；负数表示弱牌。 */
 const CONTROL = [15, 14, 13, 13, 11, 10, 12];
 const controlMargin = (group: number) =>
-  strengthIn(group) - CONTROL[typeOf(group)];
+  groupStrength(group) - CONTROL[groupType(group)];
 
 function copyInto(target: number[], source: readonly number[]): void {
   target.length = source.length;
