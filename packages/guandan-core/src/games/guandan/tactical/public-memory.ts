@@ -174,6 +174,11 @@ export class PublicMemory {
     return lowest !== undefined && lowest <= play.strength;
   }
 
+  /** 该家放过的同类牌中最小的比较值；没有放过则为空。 */
+  passedAt(seat: Seat, type: PatternType): number | undefined {
+    return this.passes.get(`${seat}:${type}`);
+  }
+
   private seatCards(seat: Seat): number {
     return Math.min(this.remaining[seat], this.total);
   }

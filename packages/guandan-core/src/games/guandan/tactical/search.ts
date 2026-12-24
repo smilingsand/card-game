@@ -148,6 +148,10 @@ export function unseenCards(unseen: HandModel): Uint8Array {
   return Uint8Array.from(cards);
 }
 
+/** 牌编号对应的点数；逢人配为 -1。 */
+export const rankOfCode = (code: number): number =>
+  code < WILD ? code % 13 : code === WILD ? -1 : code - WILD + 12;
+
 export function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
   const hand: HandModel = {
     counts: new Uint8Array(RANK_COUNT),

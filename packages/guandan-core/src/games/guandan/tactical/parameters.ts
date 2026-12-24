@@ -84,6 +84,8 @@ export interface TacticalParameters {
   readonly endgameNodes: number;
   /** 精算中评估得分每相差 1，相当于结果相差多少级。 */
   readonly endgamePrior: number;
+  /** 某家曾放过更小的同类牌时，相信“他手里没有现成更大的一手”的程度。 */
+  readonly endgameTrust: number;
 }
 
 export const DEFAULT_PARAMETERS: TacticalParameters = {
@@ -134,7 +136,8 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   simControl: 0.5,
   simSplit: 0.3,
   endgameWorlds: 24,
-  endgameCards: 32,
-  endgameNodes: 40000,
-  endgamePrior: 0.3,
+  endgameCards: 50,
+  endgameNodes: 80000,
+  endgamePrior: 0.5,
+  endgameTrust: 0.7,
 };

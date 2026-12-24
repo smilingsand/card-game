@@ -9,7 +9,7 @@ import type { BotView } from "../bot-view";
 import type { TurnAction } from "../turns";
 import { generateCandidates, type Candidate } from "./candidates";
 import { isEndgame, solveOptions } from "./endgame";
-import { TacticalEvaluator } from "./evaluation";
+import { SURE_WIN, TacticalEvaluator } from "./evaluation";
 import { changeCard, createHandModel, rankIndex } from "./hand-model";
 import { DEFAULT_PARAMETERS, type TacticalParameters } from "./parameters";
 import { isBombType, PARTNER, PublicMemory, type Play } from "./public-memory";
@@ -151,13 +151,33 @@ export function chooseTacticalBotAction(
     view,
     parameters,
   );
-  const shortlist = options.slice(0, SEARCH_WIDTH);
+  let shortlist = options.slice(0, SEARCH_WIDTH);
   const pass = options.find((option) => !option.candidate);
   if (pass && !shortlist.includes(pass)) shortlist.push(pass);
-  let ranked: readonly Option[] = options;
-  const undecided = shortlist.length > 1 && shortlist[0].score < DECIDED;
   const endgame = isEndgame(view.remainingCardCounts, parameters);
-  if (undecided && (endgame || parameters.worlds > 0)) {
+  if (endgame && shortlist[0]?.score < Number.POSITIVE_INFINITY) {
+    const counts = Object.values(view.remainingCardCounts);
+    // 还没人走完：有几种必胜出法时，只在它们之间精算升级数。
+    // 已有人走完：“必胜”只表示自己走得掉，不代表升级数最好，不加分。
+    if (counts.every((count) => count > 0)) {
+      const sure = shortlist.filter(({ score }) => score >= DECIDED);
+      if (sure.length > 0) shortlist = sure;
+    } else
+      shortlist = shortlist.map((option) =>
+        option.score >= DECIDED
+          ? { ...option, score: option.score - SURE_WIN }
+          : option,
+      );
+  }
+  let ranked: readonly Option[] = options;
+  const undecided = endgame
+    ? shortlist[0]?.score < Number.POSITIVE_INFINITY
+    : shortlist[0]?.score < DECIDED;
+  if (
+    shortlist.length > 1 &&
+    undecided &&
+    (endgame || parameters.worlds > 0)
+  ) {
     const inputs = shortlist.map(({ candidate, score }) => {
       const used = new Set(candidate?.cards);
       return {

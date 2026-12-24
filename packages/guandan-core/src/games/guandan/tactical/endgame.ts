@@ -8,13 +8,18 @@
  */
 import { EndgameSolver, type SolverState } from "./endgame-solver";
 import { HandGraph, powerOf, typeCode } from "./hand-graph";
-import type { HandModel } from "./hand-model";
+import {
+  RANK_COUNT,
+  strengthOf,
+  type HandModel,
+} from "./hand-model";
 import { HandPlanner, uniformGroupCosts } from "./hand-planner";
 import type { TacticalParameters } from "./parameters";
 import { Dice } from "./playout";
 import { TURN_ORDER } from "./public-memory";
 import {
   dealHand,
+  rankOfCode,
   seedOf,
   shuffle,
   startAfter,
@@ -27,6 +32,32 @@ import {
 const FEWEST_WORLDS = 4;
 /** 单副假设最多占用总计算量的几分之一。 */
 const WORLD_SHARE = 5;
+/** 一开始就连续这么多副算不完，说明局面太大，不再尝试。 */
+const HOPELESS = 2;
+/** 连续这么多副假设中各候选结果都相同，说明选哪个都一样，交给评估公式。 */
+const INDIFFERENT = 8;
+/** 细分升级数时保底的局面数。 */
+const FINE_NODES = 500;
+/** 总剩牌不超过它时考虑全部出法，否则只考虑不拆散手牌的出法。 */
+const FULL_CARDS = 20;
+/** 总剩牌超过它时进一步收紧。 */
+const STRICT_CARDS = 42;
+
+/** 列出并筛选一种出法的耗时，折合成展开多少个局面。 */
+const MOVE_COST = 30;
+/** 单家剩牌超过它时，出法太多，不精算。 */
+const LARGEST_HAND = 20;
+
+/** 落后超过多少倍的不确定度就不再计算。 */
+const DROP_ERRORS = 2;
+/** 分牌与过牌记录不符时，最多重分几次。 */
+const REDEALS = 8;
+/** 用来核对过牌记录的牌型，以及该点数恰好有几张时算“现成的一手”。 */
+const TELLING = [
+  ["single", 1],
+  ["pair", 2],
+  ["three-with-pair", 3],
+] as const;
 
 /** 是否小到值得精算。 */
 export function isEndgame(
@@ -34,7 +65,10 @@ export function isEndgame(
   settings: TacticalParameters,
 ): boolean {
   let total = 0;
-  for (const seat of TURN_ORDER) total += remaining[seat];
+  for (const seat of TURN_ORDER) {
+    if (remaining[seat] > LARGEST_HAND) return false;
+    total += remaining[seat];
+  }
   return settings.endgameWorlds > 0 && total <= settings.endgameCards;
 }
 
@@ -52,8 +86,14 @@ export function solveOptions(
   );
   const deck = unseenCards(memory.unseen);
   if (deck.length !== counts[0] + counts[1] + counts[2]) return undefined;
-  const planner = new HandPlanner(levelIndex, uniformGroupCosts());
-  const own = new HandGraph(hand, levelIndex, planner);
+  const total = hand.size + deck.length;
+  const large = total > FULL_CARDS;
+  const strict = total > STRICT_CARDS;
+  const planner = large
+    ? new HandPlanner(levelIndex, uniformGroupCosts())
+    : undefined;
+  let budget = settings.endgameNodes;
+  const own = new HandGraph(hand, levelIndex, planner, strict);
   const mine = options.map((option) => own.nodeOf(option.after));
   const starts = options.map((option) => startAfter(option, context));
   const dice = new Dice(seedOf(options, context));
@@ -69,18 +109,54 @@ export function solveOptions(
         dealHand(deck, from, count),
         levelIndex,
         planner,
+        strict,
       );
       known.set(key, graph);
+      if (large) budget -= graph.moves.length * MOVE_COST;
     }
     return graph;
   };
+  // 各家放过的牌型：手里若有现成更大的一手，当时多半会出。
+  const passes = counts.flatMap((count, index) => {
+    const seat = TURN_ORDER[(self + index + 1) % 4];
+    const from = counts.slice(0, index).reduce((sum, item) => sum + item, 0);
+    return TELLING.flatMap(([type, size]) => {
+      const strength = memory.passedAt(seat, type);
+      return strength === undefined || count < size
+        ? []
+        : [{ from, count, size, strength }];
+    });
+  });
+  /** 当前分牌与过牌记录相符的程度，1 为完全相符。 */
+  const plausibility = (): number => {
+    let chance = 1;
+    for (const { from, count, size, strength } of passes) {
+      const held = new Uint8Array(RANK_COUNT);
+      for (let index = from; index < from + count; index += 1) {
+        const rank = rankOfCode(deck[index]);
+        if (rank >= 0) held[rank] += 1;
+      }
+      if (
+        held.some(
+          (cards, rank) =>
+            cards === size && strengthOf(rank, levelIndex) > strength,
+        )
+      )
+        chance *= 1 - settings.endgameTrust;
+    }
+    return chance;
+  };
 
-  const totals = options.map(() => 0);
-  const values = options.map(() => 0);
-  let budget = settings.endgameNodes;
-  let solved = 0;
+  /** rows[i] 是第 i 副假设中各候选的结果；已出局的候选不再计算。 */
+  const rows: number[][] = [];
+  let active = options.map((_, index) => index);
+  let failed = 0;
+  let differs = false;
   for (let world = 0; world < settings.endgameWorlds; world += 1) {
-    shuffle(deck, dice);
+    for (let attempt = 0; attempt < REDEALS; attempt += 1) {
+      shuffle(deck, dice);
+      if (passes.length === 0 || dice.next() < plausibility()) break;
+    }
     const graphs = [
       own,
       graphOf(0, counts[0]),
@@ -88,54 +164,96 @@ export function solveOptions(
       graphOf(counts[0] + counts[1], counts[2]),
     ];
     const roots = graphs.map((graph) => graph.root);
-    const states = starts.map((start, index): SolverState => {
-      const { current } = start;
+    const states = active.map((index): SolverState => {
+      const { current, holder, turn, finished } = starts[index];
       return {
         nodes: [mine[index], roots[1], roots[2], roots[3]],
         type: current ? typeCode(current) : -1,
         power: current ? powerOf(current) : 0,
-        holder: start.holder,
-        turn: start.turn,
-        first: start.finished[0] ?? -1,
+        holder,
+        turn,
+        first: finished[0] ?? -1,
       };
     });
     const solver = new EndgameSolver(
       graphs,
       Math.min(budget, settings.endgameNodes / WORLD_SHARE),
+      large,
     );
-    if (solveWorld(solver, states, settings.headBonus, values)) {
-      solved += 1;
-      for (let index = 0; index < totals.length; index += 1)
-        totals[index] += values[index];
-    }
+    const values = solveWorld(solver, states, settings.headBonus);
+    if (values) {
+      const row: number[] = [];
+      active.forEach((index, at) => (row[index] = values[at]));
+      rows.push(row);
+      if (values.some((value) => value !== values[0])) differs = true;
+      active = contenders(rows, active, options, settings.endgamePrior);
+    } else failed += 1;
     budget -= solver.visited;
-    if (budget <= 0) break;
+    if (budget <= 0 || active.length === 1) break;
+    if (rows.length === 0 && failed >= HOPELESS) return undefined;
+    if (!differs && rows.length >= INDIFFERENT) return undefined;
   }
-  if (solved < FEWEST_WORLDS) return undefined;
-  return options.map(
-    (option, index) =>
-      totals[index] / solved + settings.endgamePrior * option.prior,
+  if (rows.length < FEWEST_WORLDS) return undefined;
+  return options.map((option, index) =>
+    active.includes(index)
+      ? average(rows, index) + settings.endgamePrior * option.prior
+      : Number.NEGATIVE_INFINITY,
   );
 }
 
-/** 一副假设中各候选的价值；先分胜负再细分升级数，细分算不完时取中间值。 */
+const average = (rows: readonly (readonly number[])[], index: number) =>
+  rows.reduce((sum, row) => sum + row[index], 0) / rows.length;
+
+/** 去掉已明显落后于当前第一名的候选，把计算量留给难分高下的几个。 */
+function contenders(
+  rows: readonly (readonly number[])[],
+  active: readonly number[],
+  options: readonly SearchOption[],
+  priorWeight: number,
+): number[] {
+  if (rows.length < FEWEST_WORLDS) return [...active];
+  const scoreOf = (index: number) =>
+    average(rows, index) + priorWeight * options[index].prior;
+  const leader = active.reduce((best, index) =>
+    scoreOf(index) > scoreOf(best) ? index : best,
+  );
+  return active.filter((index) => {
+    const mean = average(rows, leader) - average(rows, index);
+    const spread = rows.reduce(
+      (sum, row) => sum + (row[leader] - row[index] - mean) ** 2,
+      0,
+    );
+    // 不确定度里加一个常数，避免几副结果碰巧相同就下结论。
+    const error = Math.sqrt((spread + 1) / rows.length / rows.length);
+    return scoreOf(leader) - scoreOf(index) <= DROP_ERRORS * error;
+  });
+}
+
+/**
+ * 一副假设中各候选的价值；算不完时返回空。
+ * 还没人走完时先分胜负，再用剩余的计算量细分升级数；细分不完就都按平均水平计。
+ */
 function solveWorld(
   solver: EndgameSolver,
   states: readonly SolverState[],
   headBonus: number,
-  values: number[],
-): boolean {
+): readonly number[] | undefined {
+  const utility = (swing: number) => swing + headBonus * Math.sign(swing);
+  if (states[0].first >= 0) {
+    const values = states.map((state) => utility(solver.value(state)));
+    return solver.exhausted ? undefined : values;
+  }
   const wins: boolean[] = [];
   for (const state of states) {
     wins.push(solver.reaches(state, 1));
-    if (solver.exhausted) return false;
+    if (solver.exhausted) return undefined;
   }
-  for (let index = 0; index < states.length; index += 1) {
-    const value = wins[index]
-      ? solver.value(states[index], 0, 3)
-      : solver.value(states[index], -3, 0);
-    const swing = solver.exhausted ? (wins[index] ? 1.5 : -1.5) : value;
-    values[index] = swing + headBonus * Math.sign(swing);
-  }
-  return true;
+  // 细分升级数不如多看几副假设重要，只给与分胜负相当的计算量。
+  solver.limit = Math.min(solver.limit, solver.visited * 2 + FINE_NODES);
+  const values = states.map((state, index) =>
+    wins[index] ? solver.value(state, 0, 3) : solver.value(state, -3, 0),
+  );
+  return solver.exhausted
+    ? wins.map((win) => utility(win ? 1.5 : -1.5))
+    : values.map(utility);
 }
