@@ -40,6 +40,8 @@ import {
   TURN_ORDER,
   type Play
 } from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
+import { Dice } from "../../packages/guandan-core/src/games/guandan/tactical/playout";
+import { createDealer } from "../../packages/guandan-core/src/games/guandan/tactical/search";
 import {
   emptySideStats,
   handOf,
@@ -112,10 +114,6 @@ function lookAt(game: TableGame) {
 
 /** 阶段、阶段²、紧急时没炸、已出炸弹。 */
 const SHARED_EVIDENCE = [0, 1, FEATURE_COUNT - 2, FEATURE_COUNT - 1];
-
-if (options.mode === "fit") fit();
-else if (options.mode === "measure") measure();
-else throw new Error("--mode 只能是 fit 或 measure");
 
 function fit(): void {
   interface Point {
@@ -246,8 +244,6 @@ function measure(): void {
       score.sum[index] += chance;
     });
   };
-  const stageOf = (cards: number) =>
-    cards <= 5 ? "剩1-5" : cards <= 10 ? "剩6-10" : cards <= 17 ? "剩11-17" : "剩18+";
   /** 供同花顺概率的校正：[推断的对数几率, 阶段, 是否真有]。 */
   const flushSamples: [number, number, number][] = [];
   eachPoint((game) => {
@@ -267,6 +263,7 @@ function measure(): void {
     const plays = new Map<string, Play>();
     for (const play of generateCandidates(cards, createHandModel(cards, level), level))
       if (!/bomb|flush|jokers/.test(play.type)) plays.set(`${play.type}:${play.strength}`, play);
+    if (options.worlds) sampleHands(game, plain, inferred, others, remaining);
     for (const seat of others) {
       if (remaining[seat] === 0) continue;
       const hand = createHandModel(handOf(game, seat), level);
@@ -308,6 +305,7 @@ function measure(): void {
       }
     }
   });
+  reportSamples();
   if (options.calibrate) console.log("同花顺校正", calibrate(flushSamples));
   console.log(`事件 | 次数 | 实际 | ${VARIANTS.join(" / ")}：平均预测；对数损失；Brier`);
   for (const [key, score] of [...scores].sort(([left], [right]) => (left < right ? -1 : 1))) {
@@ -317,6 +315,55 @@ function measure(): void {
       `${key} | ${score.count} | ${(score.hits / score.count).toFixed(3)} | ${show(score.sum, 3)} | ${show(score.loss, 4)} | ${show(score.brier, 4)}`
     );
   }
+}
+
+const stageOf = (cards: number) =>
+  cards <= 5 ? "剩1-5" : cards <= 10 ? "剩6-10" : cards <= 17 ? "剩11-17" : "剩18+";
+
+/** 抽样手牌与真实手牌的组成是否相符：各抽 worlds 副，统计常见特征的比例。 */
+const composition = new Map<string, { actual: number; uniform: number; inferred: number; n: number }>();
+function sampleHands(
+  game: TableGame,
+  plain: PublicMemory,
+  inferred: PublicMemory,
+  others: readonly Seat[],
+  remaining: Readonly<Record<Seat, number>>
+): void {
+  const worlds = Number(options.worlds);
+  const counts = others.map((seat) => remaining[seat]);
+  const level = game.levelRank ?? "2";
+  const dice = new Dice(game.publicEvents.length + 1);
+  const describe = (hand: HandModel): Record<string, number> => ({
+    有炸弹: hasBomb(hand) ? 1 : 0,
+    有同花顺: hasFlush(hand) ? 1 : 0,
+    单张点数: hand.counts.reduce((sum, count) => sum + (count === 1 ? 1 : 0), 0),
+    对子点数: hand.counts.reduce((sum, count) => sum + (count === 2 ? 1 : 0), 0),
+    三张点数: hand.counts.reduce((sum, count) => sum + (count === 3 ? 1 : 0), 0),
+    四张以上: hand.counts.reduce((sum, count) => sum + (count > 3 ? 1 : 0), 0)
+  });
+  others.forEach((seat, index) => {
+    if (counts[index] === 0) return;
+    const real = describe(createHandModel(handOf(game, seat), level));
+    const average = (memory: PublicMemory) => {
+      const total: Record<string, number> = {};
+      const deal = createDealer(memory, others, counts, dice);
+      for (let world = 0; world < worlds; world += 1)
+        for (const [key, value] of Object.entries(describe(deal()[index])))
+          total[key] = (total[key] ?? 0) + value / worlds;
+      return total;
+    };
+    const [one, two] = [average(plain), average(inferred)];
+    const stage = stageOf(counts[index]);
+    for (const key of Object.keys(real)) {
+      const name = `${key} ${stage}`;
+      const entry = composition.get(name) ?? { actual: 0, uniform: 0, inferred: 0, n: 0 };
+      entry.actual += real[key];
+      entry.uniform += one[key];
+      entry.inferred += two[key];
+      entry.n += 1;
+      composition.set(name, entry);
+    }
+  });
 }
 
 /** 逻辑回归：校正后的对数几率 = a·原值 + b + c·阶段。 */
@@ -333,6 +380,15 @@ function calibrate(samples: readonly (readonly [number, number, number])[]): num
     slope.forEach((value, index) => (fitted[index] += (0.3 * value) / samples.length));
   }
   return fitted;
+}
+
+function reportSamples(): void {
+  if (composition.size === 0) return;
+  console.log("抽样手牌的组成 | 次数 | 实际 | 均匀抽样 | 按推断抽样");
+  for (const [key, item] of [...composition].sort(([left], [right]) => (left < right ? -1 : 1)))
+    console.log(
+      `${key} | ${item.n} | ${[item.actual, item.uniform, item.inferred].map((value) => (value / item.n).toFixed(3)).join(" | ")}`
+    );
 }
 
 /** 真实手牌能否用同牌型压住；逢人配按规则可替任意普通牌。 */
@@ -396,3 +452,7 @@ function hasFlush(hand: HandModel): boolean {
     }
   return false;
 }
+
+if (options.mode === "fit") fit();
+else if (options.mode === "measure") measure();
+else throw new Error("--mode 只能是 fit 或 measure");

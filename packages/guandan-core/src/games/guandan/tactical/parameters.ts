@@ -54,6 +54,8 @@ export interface TacticalParameters {
 
   /** 有更大的牌时愿意压的程度，以及愿意用炸弹的程度（平时 / 我快走完时）。 */
   readonly foeWill: number;
+  /** 牌越小对手越愿意压：点数为 0 时比 foeWill 高出多少。 */
+  readonly foeEager: number;
   readonly mateWill: number;
   readonly mateOvertake: number;
   readonly bombWill: number;
@@ -112,6 +114,7 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   nearCards: 18.1,
   contested: 0.191,
   foeWill: 0.363,
+  foeEager: 0,
   mateWill: 0.375,
   mateOvertake: 0.201,
   bombWill: 0.136,

@@ -50,15 +50,14 @@ export function searchOptions(
   const own = options.map((option) => split(option.after));
   const starts = options.map((option) => startAfter(option, context));
   const self = TURN_ORDER.indexOf(context.self);
-  const counts = [1, 2, 3].map(
-    (offset) => context.remaining[TURN_ORDER[(self + offset) % 4]],
-  );
-  const deck = unseenCards(memory.unseen);
+  const seats = [1, 2, 3].map((offset) => TURN_ORDER[(self + offset) % 4]);
+  const counts = seats.map((seat) => context.remaining[seat]);
   const dice = new Dice(seedOf(options, context));
+  const deal = createDealer(memory, seats, counts, dice);
   const playout = new Playout(settings);
   const totals = options.map(() => 0);
   for (let world = 0; world < settings.worlds; world += 1) {
-    const others = dealOthers(memory, counts, deck, dice).map(split);
+    const others = deal().map(split);
     // 各候选用同一副假设的牌和同一串随机数，差异只来自出法本身。
     const seed = Math.floor(dice.next() * 4294967296);
     for (let index = 0; index < options.length; index += 1) {
@@ -161,47 +160,82 @@ function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
 }
 
 /**
- * 假设一次其他三家的手牌，依次为下家、对家、上家。有推断时先按推断抽各点数的
- * 张数，再在同点的牌里随机定花色；没有推断时均匀洗牌。
+ * 返回发牌函数：每次假设一副其他三家的手牌，顺序与 seats 一致（下家、对家、上家）。
+ * 有推断时按推断抽各点数的张数，再在同点的牌里随机定花色；没有推断时均匀洗牌。
  */
-function dealOthers(
+export function createDealer(
   memory: PublicMemory,
+  seats: readonly Seat[],
   counts: readonly number[],
-  deck: Uint8Array,
   dice: Dice,
-): readonly HandModel[] {
+): () => readonly HandModel[] {
   const joint = memory.allocation();
   if (!joint) {
-    shuffle(deck, dice);
-    let from = 0;
-    return counts.map((count) => {
-      from += count;
-      return dealHand(deck, from - count, count);
-    });
+    const deck = unseenCards(memory.unseen);
+    return () => {
+      shuffle(deck, dice);
+      let from = 0;
+      return counts.map((count) => {
+        from += count;
+        return dealHand(deck, from - count, count);
+      });
+    };
   }
-  const { suits } = memory.unseen;
-  const pool: number[] = [];
-  const shares = joint.sample(() => dice.next());
-  const hands = shares.map((share, index) => ({
-    counts: share.slice(0, RANK_COUNT),
-    suits: new Uint8Array(52),
-    wilds: share[RANK_COUNT],
-    size: counts[index],
-  }));
-  for (let rank = 0; rank < 13; rank += 1) {
-    pool.length = 0;
-    for (let suit = 0; suit < 4; suit += 1)
-      for (let copy = 0; copy < suits[suit * 13 + rank]; copy += 1)
-        pool.push(suit * 13 + rank);
-    for (const hand of hands)
-      for (let taken = 0; taken < hand.counts[rank]; taken += 1) {
-        const pick = Math.floor(dice.next() * pool.length);
-        hand.suits[pool[pick]] += 1;
-        pool[pick] = pool[pool.length - 1];
-        pool.pop();
+  const flushes = seats.map((seat, index) =>
+    counts[index] >= 5 ? memory.hiddenFlush(seat) : undefined,
+  );
+  const random = () => dice.next();
+  return () => {
+    const left = memory.unseen.suits.slice();
+    const hands = counts.map(
+      (size): HandModel => ({
+        counts: new Uint8Array(RANK_COUNT),
+        suits: new Uint8Array(52),
+        wilds: 0,
+        size,
+      }),
+    );
+    const give = (hand: HandModel, code: number) => {
+      left[code] -= 1;
+      hand.suits[code] += 1;
+      hand.counts[code % 13] += 1;
+    };
+    let reserved: Uint8Array[] | undefined;
+    flushes.forEach((flush, seat) => {
+      if (!flush || random() >= flush.chance) return;
+      const open = flush.windows.filter(({ codes }) =>
+        codes.every((code) => left[code] > 0),
+      );
+      let point = random() * open.reduce((sum, item) => sum + item.chance, 0);
+      const chosen = open.find((item) => (point -= item.chance) < 0);
+      if (!chosen) return;
+      reserved ??= hands.map(() => new Uint8Array(RANK_COUNT + 1));
+      for (const code of chosen.codes) {
+        give(hands[seat], code);
+        reserved[seat][code % 13] += 1;
       }
-  }
-  return hands;
+    });
+    const total = new Uint8Array(13);
+    left.forEach((count, code) => (total[code % 13] += count));
+    joint.sample(random, reserved).forEach((share, seat) => {
+      const hand = hands[seat];
+      hand.wilds = share[RANK_COUNT];
+      for (let rank = 13; rank < RANK_COUNT; rank += 1)
+        hand.counts[rank] = share[rank];
+      for (let rank = 0; rank < 13; rank += 1)
+        for (let taken = 0; taken < share[rank]; taken += 1) {
+          let pick = Math.floor(random() * total[rank]);
+          let code = rank;
+          while (pick >= left[code]) {
+            pick -= left[code];
+            code += 13;
+          }
+          total[rank] -= 1;
+          give(hand, code);
+        }
+    });
+    return hands;
+  };
 }
 
 function shuffle(deck: Uint8Array, dice: Dice): void {

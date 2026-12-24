@@ -252,25 +252,53 @@ export class Allocation {
 
   /**
    * 按推断的概率抽一种分法，各家张数严格等于实际剩牌。
-   * 返回 counts[座][点数]，第 16 项为逢人配。
+   * 返回 counts[座][点数]，第 16 项为逢人配。reserved 是已先分给各家的牌，
+   * 只抽其余部分，返回值也不含它们。
    */
-  sample(random: () => number): readonly Uint8Array[] {
-    const [first, second, third] = this.hands;
-    const one = draw(
-      this.unseen,
-      first,
-      (rank, count) => this.shares[0][rank * COPIES + count],
-      random,
-      (this.firstTail ??= tails(
-        this.unseen,
-        first,
-        (rank, count) => this.shares[0][rank * COPIES + count],
-      )),
+  sample(
+    random: () => number,
+    reserved?: readonly Uint8Array[],
+  ): readonly Uint8Array[] {
+    const held = (seat: number) =>
+      reserved ? reserved[seat].reduce((sum, count) => sum + count, 0) : 0;
+    const [first, second, third] = this.hands.map(
+      (count, seat) => count - held(seat),
     );
-    const rest = this.unseen.map((count, rank) => count - one[rank]);
-    const [, left, right] = this.weights;
-    const pair = (rank: number, count: number) =>
-      left[rank * COPIES + count] * right[rank * COPIES + rest[rank] - count];
+    const unseen = reserved
+      ? this.unseen.map(
+          (count, rank) =>
+            count - reserved[0][rank] - reserved[1][rank] - reserved[2][rank],
+        )
+      : this.unseen;
+    const [own, left, right] = this.weights;
+    const pairUp = (copies: Uint8Array) => (rank: number, count: number) =>
+      left[rank * COPIES + count] * right[rank * COPIES + copies[rank] - count];
+    let share = this.shares[0];
+    if (reserved) {
+      share = new Float64Array(KINDS * COPIES);
+      for (let rank = 0; rank < KINDS; rank += 1)
+        for (let count = 0; count <= unseen[rank]; count += 1) {
+          const at = rank * COPIES;
+          const spare = unseen[rank] - count;
+          let rest = 0;
+          for (let other = 0; other <= spare; other += 1)
+            rest += left[at + other] * right[at + spare - other];
+          share[rank * COPIES + count] = own[rank * COPIES + count] * rest;
+        }
+    }
+    const weighFirst = (rank: number, count: number) =>
+      share[rank * COPIES + count];
+    const one = draw(
+      unseen,
+      first,
+      weighFirst,
+      random,
+      reserved
+        ? tails(unseen, first, weighFirst)
+        : (this.firstTail ??= tails(unseen, first, weighFirst)),
+    );
+    const rest = unseen.map((count, rank) => count - one[rank]);
+    const pair = pairUp(rest);
     const two =
       second === 0
         ? new Uint8Array(KINDS)
@@ -601,28 +629,64 @@ export function normalBombChance(odds: SeatOdds, play: Play): number {
     : odds.bomb(play.type === "straight-flush" ? 6 : 4, -1);
 }
 
-/** 有最高点大于 above 的同花顺的概率；按各张独立估算，未校正时明显偏低。 */
-export function flushChance(
+export interface FlushWindow {
+  /** 五张牌的编号：花色 * 13 + 点数。 */
+  readonly codes: readonly number[];
+  readonly chance: number;
+}
+
+/** 最高点大于 above 的各条同花顺，以及按各张独立估算的概率。 */
+export function flushWindows(
   odds: SeatOdds,
   above: number,
   unseen: HandModel,
-): number {
+): readonly FlushWindow[] {
   const single = Array.from({ length: 13 }, (_, rank) =>
     unseen.counts[rank] > 0
       ? Math.min(1, odds.expected(rank) / unseen.counts[rank])
       : 0,
   );
-  let none = 1;
+  const windows: FlushWindow[] = [];
   for (let suit = 0; suit < 4; suit += 1)
     for (let high = Math.max(5, above + 1); high <= 14; high += 1) {
-      let all = 1;
-      for (let value = high - 4; value <= high && all > 0; value += 1) {
-        const rank = rankAtRun(value);
-        all *= 1 - (1 - single[rank]) ** unseen.suits[suit * 13 + rank];
+      let chance = 1;
+      const codes: number[] = [];
+      for (let value = high - 4; value <= high && chance > 0; value += 1) {
+        const code = suit * 13 + rankAtRun(value);
+        codes.push(code);
+        chance *= 1 - (1 - single[code % 13]) ** unseen.suits[code];
       }
-      none *= 1 - all;
+      if (chance > 0) windows.push({ codes, chance });
     }
-  return 1 - none;
+  return windows;
+}
+
+/** 至少有其中一条的概率；未校正时明显偏低。 */
+export const flushChance = (
+  odds: SeatOdds,
+  above: number,
+  unseen: HandModel,
+): number =>
+  1 -
+  flushWindows(odds, above, unseen).reduce(
+    (none, { chance }) => none * (1 - chance),
+    1,
+  );
+
+/**
+ * 抽样时先补发同花顺的概率：校正后的概率中，逐张抽样体现不出来的那部分。
+ * 真实对局里同花顺会被一直留着，按点数抽样再随机定花色则很少凑成。
+ */
+export function missingFlushChance(
+  odds: SeatOdds,
+  unseen: HandModel,
+  calibration: FlushCalibration,
+): number {
+  if (odds.hand < 5) return 0;
+  const plain = flushChance(odds, 0, unseen);
+  if (plain <= 0 || plain >= 1) return 0;
+  const actual = calibrate(plain, odds.stage, calibration);
+  return Math.max(0, (actual - plain) / (1 - plain));
 }
 
 /** 有能压住这手牌的炸弹（含同花顺和王炸）的概率。 */

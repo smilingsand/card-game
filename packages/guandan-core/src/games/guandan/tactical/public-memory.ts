@@ -24,7 +24,10 @@ import {
   seatFeatures,
   slotOf,
   unseenKinds,
+  flushWindows,
+  missingFlushChance,
   type FlushCalibration,
+  type FlushWindow,
   type ObservedAction,
 } from "./inference";
 import { FLUSH_CALIBRATION, INFERENCE_WEIGHTS } from "./inference-weights";
@@ -305,6 +308,21 @@ export class PublicMemory {
     );
     this.odds.set(seat, odds);
     return odds;
+  }
+
+  /** 抽样时该家应先补发同花顺的概率，以及可选的各条；没有推断时为空。 */
+  hiddenFlush(
+    seat: Seat,
+  ):
+    | { readonly chance: number; readonly windows: readonly FlushWindow[] }
+    | undefined {
+    const odds = this.oddsOf(seat);
+    return (
+      odds && {
+        chance: missingFlushChance(odds, this.unseen, this.calibration),
+        windows: flushWindows(odds, 0, this.unseen),
+      }
+    );
   }
 
   /**

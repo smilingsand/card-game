@@ -248,8 +248,9 @@ export class TacticalEvaluator {
   private foeBeats(seat: Seat, play: Play, cardsAfter: number): number {
     if (this.table.remaining[seat] === 0) return 0;
     const finishing = this.table.remaining[seat] === play.size;
-    const normal =
-      this.beats(seat, play) * (finishing ? 1 : this.parameters.foeWill);
+    const { foeWill, foeEager } = this.parameters;
+    const will = Math.min(1, foeWill + foeEager * (1 - play.strength / 17));
+    const normal = this.beats(seat, play) * (finishing ? 1 : will);
     return normal + (1 - normal) * this.bombRisk(seat, play, cardsAfter);
   }
 
