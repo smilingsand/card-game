@@ -8,7 +8,10 @@ import { closeSync, openSync, readFileSync, writeSync } from "node:fs";
 import type { Seat } from "../../packages/guandan-core/src/platform/types";
 import { applyAction } from "../../packages/guandan-core/src/games/guandan/turns";
 import { createTableGame } from "../../packages/guandan-core/src/games/guandan/table-controller";
-import { createHandModel, rankIndex } from "../../packages/guandan-core/src/games/guandan/tactical/hand-model";
+import {
+  createHandModel,
+  rankIndex
+} from "../../packages/guandan-core/src/games/guandan/tactical/hand-model";
 import { unseenKinds } from "../../packages/guandan-core/src/games/guandan/tactical/inference";
 import {
   EVIDENCE_COUNT,
@@ -78,7 +81,9 @@ function write(table: Table, seed: number, styles: readonly string[]): void {
     levelIndex
   });
   for (const rows of evidence) writeSync(x, Uint16Array.from(rows, toHalf));
-  const hidden = seats.flatMap((seat) => [...unseenKinds(createHandModel(table.hand(seat), levelRank))]);
+  const hidden = seats.flatMap((seat) => [
+    ...unseenKinds(createHandModel(table.hand(seat), levelRank))
+  ]);
   // 打法编号：两队相同时记该打法，不同时记 9。
   const style = styles[0] === styles[1] ? STYLES.indexOf(styles[0]) : 9;
   writeSync(

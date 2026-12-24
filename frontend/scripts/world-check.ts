@@ -12,7 +12,10 @@ import {
   rankIndex
 } from "../../packages/guandan-core/src/games/guandan/tactical/hand-model";
 import { INFERENCE_WEIGHTS } from "../../packages/guandan-core/src/games/guandan/tactical/inference-weights";
-import { Dice, type SplitHand } from "../../packages/guandan-core/src/games/guandan/tactical/playout";
+import {
+  Dice,
+  type SplitHand
+} from "../../packages/guandan-core/src/games/guandan/tactical/playout";
 import {
   isBombType,
   observe,
@@ -21,9 +24,9 @@ import {
 } from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
 import { quickSplit } from "../../packages/guandan-core/src/games/guandan/tactical/quick-split";
 import {
-  createDealer,
-  selectWorlds
-} from "../../packages/guandan-core/src/games/guandan/tactical/search";
+  assumeWorlds,
+  createDealer
+} from "../../packages/guandan-core/src/games/guandan/tactical/worlds";
 import {
   fillWorldCross,
   WORLD_CROSS_FEATURES
@@ -42,7 +45,10 @@ const totals = new Map<string, { n: number; hits: number; loss: number[]; mean: 
 function record(name: string, truth: boolean, chances: readonly number[]): void {
   let item = totals.get(name);
   if (!item)
-    totals.set(name, (item = { n: 0, hits: 0, loss: NAMES.map(() => 0), mean: NAMES.map(() => 0) }));
+    totals.set(
+      name,
+      (item = { n: 0, hits: 0, loss: NAMES.map(() => 0), mean: NAMES.map(() => 0) })
+    );
   item.n += 1;
   item.hits += truth ? 1 : 0;
   chances.forEach((chance, index) => {
@@ -54,8 +60,15 @@ function record(name: string, truth: boolean, chances: readonly number[]): void 
 }
 
 function check(table: Table): void {
-  const { selfSeat, selfHand, highest, highestSeat, publicActions, remainingCardCounts, levelRank } =
-    table.view();
+  const {
+    selfSeat,
+    selfHand,
+    highest,
+    highestSeat,
+    publicActions,
+    remainingCardCounts,
+    levelRank
+  } = table.view();
   const levelIndex = rankIndex(levelRank);
   const remaining = remainingCardCounts as Readonly<Record<Seat, number>>;
   const from = TURN_ORDER.indexOf(selfSeat);
@@ -79,19 +92,21 @@ function check(table: Table): void {
     const deal = createDealer(memory, seats, counts, dice);
     return () => deal().map((hand) => quickSplit(hand, levelIndex));
   };
-  const net = splitter(remember(1));
+  const memory = remember(1);
+  const context = {
+    self: selfSeat,
+    remaining,
+    publicActions: actions,
+    level: levelRank,
+    levelIndex,
+    memory
+  };
   const sets = [
-    ...[splitter(remember(0)), splitter(remember(1, INFERENCE_WEIGHTS)), net].map((next) =>
-      Array.from({ length: worlds }, next)
+    ...[remember(0), remember(1, INFERENCE_WEIGHTS), memory].map((item) =>
+      Array.from({ length: worlds }, splitter(item))
     ),
     ...trusts.map((draftTrust) =>
-      selectWorlds(
-        net,
-        seats,
-        { self: selfSeat, remaining, publicActions: actions, level: levelRank, levelIndex },
-        { worlds, draftWorlds: drafts, draftTrust },
-        dice
-      )
+      assumeWorlds(worlds, context, { draftWorlds: drafts, draftTrust }).map(({ splits }) => splits)
     )
   ];
   const seen = highest ? observe(actions, remaining, levelRank, levelIndex) : [];
@@ -140,6 +155,7 @@ for (const line of readFileSync(option("in", ""), "utf8")
 }
 console.log(`事件 | 次数 | 实际 | 平均预测（${NAMES.join(" / ")}） | 对数损失`);
 for (const [name, { n, hits, loss, mean }] of totals) {
-  const show = (values: readonly number[]) => values.map((value) => (value / n).toFixed(3)).join(" ");
+  const show = (values: readonly number[]) =>
+    values.map((value) => (value / n).toFixed(3)).join(" ");
   console.log(`${name} | ${n} | ${(hits / n).toFixed(3)} | ${show(mean)} | ${show(loss)}`);
 }

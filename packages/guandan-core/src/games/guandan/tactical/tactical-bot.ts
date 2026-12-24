@@ -14,6 +14,7 @@ import { changeCard, createHandModel, rankIndex } from "./hand-model";
 import { DEFAULT_PARAMETERS, type TacticalParameters } from "./parameters";
 import { isBombType, PARTNER, PublicMemory, type Play } from "./public-memory";
 import { searchOptions } from "./search";
+import { assumeWorlds } from "./worlds";
 
 export interface TacticalView extends Pick<
   BotView,
@@ -211,9 +212,14 @@ function refine(
     memory,
     evaluator,
   };
+  const worlds = assumeWorlds(
+    Math.max(parameters.worlds, endgame ? parameters.endgameWorlds : 0),
+    context,
+    parameters,
+  );
   const sampled =
     parameters.worlds > 0 && !sure
-      ? searchOptions(compared, context, parameters)
+      ? searchOptions(compared, context, parameters, worlds)
       : undefined;
   const solved = endgame
     ? solveOptions(
@@ -222,6 +228,7 @@ function refine(
         sampled ?? shortlist.map(({ score }) => score),
         context,
         parameters,
+        worlds,
       )
     : undefined;
   const totals = solved ?? sampled;

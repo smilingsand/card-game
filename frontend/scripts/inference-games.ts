@@ -52,7 +52,9 @@ const mix = option("mix", "current:35,formula:20,old:10,random:15,casual:20")
   .map(([name, weight]) => [name, Number(weight)] as const);
 const oldFile = option("old", "");
 const old = oldFile
-  ? ((await import(pathToFileURL(oldFile).href)) as { chooseTacticalBotAction: typeof chooseTacticalBotAction })
+  ? ((await import(pathToFileURL(oldFile).href)) as {
+      chooseTacticalBotAction: typeof chooseTacticalBotAction;
+    })
   : undefined;
 
 function generator(seed: number): () => number {
@@ -112,8 +114,7 @@ function casualChooser(random: () => number): Chooser {
 function styleOf(random: () => number): { readonly name: string; readonly choose: Chooser } {
   let point = random() * mix.reduce((sum, [, weight]) => sum + weight, 0);
   const name = (mix.find(([, weight]) => (point -= weight) < 0) ?? mix[0])[0];
-  const gaussian = () =>
-    Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+  const gaussian = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
   const explore = [0, 0, 0.1, 0.25][Math.floor(random() * 4)];
   const spread = name === "random" ? 0.6 : random() < 0.5 ? 0 : 0.25;
   const parameters = Object.fromEntries(

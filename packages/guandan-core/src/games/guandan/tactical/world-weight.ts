@@ -105,7 +105,13 @@ export class SeatRecord {
     }
     this.ranges.push(...recent);
     const hand = remaining[seat];
-    this.bombs = [1, saturate(quiet), saturate(passes), saturate(idle), saturate(used)];
+    this.bombs = [
+      1,
+      saturate(quiet),
+      saturate(passes),
+      saturate(idle),
+      saturate(used),
+    ];
     this.context = [
       hand / 27,
       hand <= 5 ? 1 : 0,

@@ -42,7 +42,7 @@ import {
   type Play
 } from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
 import { Dice } from "../../packages/guandan-core/src/games/guandan/tactical/playout";
-import { createDealer } from "../../packages/guandan-core/src/games/guandan/tactical/search";
+import { createDealer } from "../../packages/guandan-core/src/games/guandan/tactical/worlds";
 import {
   emptySideStats,
   handOf,

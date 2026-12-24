@@ -7,7 +7,10 @@ import { closeSync, openSync, readFileSync, writeSync } from "node:fs";
 import type { Seat } from "../../packages/guandan-core/src/platform/types";
 import { applyAction } from "../../packages/guandan-core/src/games/guandan/turns";
 import { createTableGame } from "../../packages/guandan-core/src/games/guandan/table-controller";
-import { createHandModel, rankIndex } from "../../packages/guandan-core/src/games/guandan/tactical/hand-model";
+import {
+  createHandModel,
+  rankIndex
+} from "../../packages/guandan-core/src/games/guandan/tactical/hand-model";
 import { Dice } from "../../packages/guandan-core/src/games/guandan/tactical/playout";
 import {
   observe,
@@ -15,7 +18,7 @@ import {
   TURN_ORDER
 } from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
 import { quickSplit } from "../../packages/guandan-core/src/games/guandan/tactical/quick-split";
-import { createDealer } from "../../packages/guandan-core/src/games/guandan/tactical/search";
+import { createDealer } from "../../packages/guandan-core/src/games/guandan/tactical/worlds";
 import {
   SeatRecord,
   WORLD_WEIGHT_FEATURES
@@ -67,9 +70,7 @@ function write(table: Table): void {
   const out = new Float32Array((worlds + 1) * 3 * WORLD_WEIGHT_FEATURES);
   for (let world = 0; world <= worlds; world += 1) {
     const hands =
-      world === 0
-        ? seats.map((seat) => createHandModel(table.hand(seat), levelRank))
-        : deal();
+      world === 0 ? seats.map((seat) => createHandModel(table.hand(seat), levelRank)) : deal();
     hands.forEach((hand, seat) =>
       records[seat].fill(
         out,
