@@ -95,6 +95,11 @@ export interface TacticalParameters {
   readonly endgameNodes: number;
   /** 精算中已有的得分每相差 1，相当于精算结果相差多少级。 */
   readonly endgamePrior: number;
+  /**
+   * 总剩牌超过 30 张时，精算的误差越大越相信已有得分：权重再加上“本项 × 误差的平方”。
+   * 30 张以内精算更准，离线比较中这样做反而变差。
+   */
+  readonly endgameNoise: number;
 }
 
 export const DEFAULT_PARAMETERS: TacticalParameters = {
@@ -154,4 +159,5 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   endgameCards: 40,
   endgameNodes: 50000,
   endgamePrior: 0.1,
+  endgameNoise: 5,
 };
