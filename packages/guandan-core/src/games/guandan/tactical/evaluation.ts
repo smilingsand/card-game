@@ -22,7 +22,7 @@ import {
 import type { TacticalParameters } from "./parameters";
 
 /** 已确认“这手没人压得住、之后每手也都收得回来”时的加分，压过其他一切考虑。 */
-const SURE_WIN = 20;
+export const SURE_WIN = 20;
 const CERTAIN = 0.9999;
 /** 收尾理牌：每多一手的固定代价，以及把握的下限（避免对数发散）。 */
 const PER_GROUP_RISK = 0.02;

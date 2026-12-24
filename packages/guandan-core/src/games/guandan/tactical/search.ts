@@ -209,7 +209,7 @@ class WorldValuer {
   }
 }
 
-function startAfter(
+export function startAfter(
   option: SearchOption,
   context: SearchContext,
 ): PlayoutStart {
@@ -379,7 +379,7 @@ function shuffle(deck: Uint8Array, dice: Dice): void {
   }
 }
 
-function seedOf(
+export function seedOf(
   options: readonly SearchOption[],
   context: SearchContext,
 ): number {
