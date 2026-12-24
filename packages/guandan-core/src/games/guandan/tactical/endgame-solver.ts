@@ -180,14 +180,11 @@ export class EndgameSolver {
     const keep = type < 0 ? 0 : holder + 1;
     const a = at[0].id | (at[1].id << 16);
     const b = at[2].id | (at[3].id << 16);
-    const c =
-      code |
-      (keep << 10) |
-      (turn << 13) |
-      ((first + 1) << 15) |
-      this.generation;
+    const state = code | (keep << 10) | (turn << 13) | ((first + 1) << 15);
+    const c = state | this.generation;
+    // 散列不含代号：哪些局面互相挤占必须与之前算过什么无关，结果才可复现。
     let slot = Math.imul(a, 0x9e3779b1) ^ Math.imul(b, 0x85ebca6b);
-    slot = Math.imul(slot ^ (slot >>> 15) ^ c, 0xc2b2ae35);
+    slot = Math.imul(slot ^ (slot >>> 15) ^ state, 0xc2b2ae35);
     slot = ((slot ^ (slot >>> 16)) & (TABLE_SIZE - 1)) << 2;
     let hint = UNKNOWN;
     if (table[slot] === a && table[slot + 1] === b && table[slot + 2] === c) {

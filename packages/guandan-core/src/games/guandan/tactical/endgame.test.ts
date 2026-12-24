@@ -242,6 +242,18 @@ describe("残局求解器", () => {
     expect(checked).toBeGreaterThan(80);
   }, 120_000);
 
+  it("同一残局重复求解，展开的局面数完全相同", () => {
+    const game = deal(3, [9, 8, 9, 8], 9);
+    const graphs = graphsOf(game);
+    const visited = [1, 2, 3].map(() => {
+      const solver = new EndgameSolver(graphs, 20_000);
+      solver.value(toSolver(game, graphs, game.state));
+      return solver.visited;
+    });
+    expect(visited[0]).toBeGreaterThan(1000);
+    expect(new Set(visited).size).toBe(1);
+  });
+
   it("手牌图的出法与规则引擎一致（含逢人配与同花顺）", () => {
     for (let seed = 1; seed <= 30; seed += 1) {
       const game = deal(5000 + seed, [11, 1, 1, 1], 7);
