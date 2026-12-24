@@ -1,15 +1,23 @@
 import {
-  chooseTacticalBotAction,
-  DEFAULT_PARAMETERS,
   projectPublicActions,
   validateAction,
   type Seat,
   type TableGame,
+  type TacticalDecision,
   type TacticalParameters,
   type TacticalView
 } from "@card-game/guandan-core";
 import { handOf, normalVNextStrategy, type ArenaStrategy } from "./strategy-arena-runner";
 
+/** 任一版本的 tactical-bot.ts 打包后的导出。 */
+export interface TacticalModule {
+  readonly chooseTacticalBotAction: (
+    view: TacticalView,
+    parameters?: TacticalParameters
+  ) => TacticalDecision | undefined;
+}
+
+/** 策略只能看到这个视图：自己的手牌加公开信息。 */
 export function tacticalView(game: TableGame): TacticalView {
   const { state } = game;
   return {
@@ -25,30 +33,19 @@ export function tacticalView(game: TableGame): TacticalView {
   };
 }
 
-/** 新策略；参数可替换，供离线调参使用。 */
 export function tacticalStrategy(
-  name = "tactical-v1",
-  parameters: TacticalParameters = DEFAULT_PARAMETERS
+  name: string,
+  module: TacticalModule,
+  parameters?: TacticalParameters
 ): ArenaStrategy {
   return {
     name,
     choose(game) {
-      const decision = chooseTacticalBotAction(tacticalView(game), parameters);
+      const decision = module.chooseTacticalBotAction(tacticalView(game), parameters);
       if (decision && validateAction(game.state, decision.action).ok)
         return { action: decision.action };
       const fallback = normalVNextStrategy.choose(game);
       return fallback && { ...fallback, fallback: true };
     }
   };
-}
-
-const STRATEGIES: readonly ArenaStrategy[] = [tacticalStrategy(), normalVNextStrategy];
-
-export function arenaStrategy(name: string): ArenaStrategy {
-  const found = STRATEGIES.find((strategy) => strategy.name === name);
-  if (!found)
-    throw new Error(
-      `未知策略 ${name}，可选：${STRATEGIES.map((strategy) => strategy.name).join("、")}`
-    );
-  return found;
 }

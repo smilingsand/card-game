@@ -1,8 +1,8 @@
 /**
- * 新旧机器人对战。用法（在仓库根目录）：
- *   npm --prefix frontend run guandan:arena                      快速档
- *   npm --prefix frontend run guandan:arena -- --mode=full       完整档
- *   npm --prefix frontend run guandan:arena -- --a=... --b=... --start=1 --deals=200
+ * 机器人换座对战。用法（在仓库根目录）：
+ *   npm --prefix frontend run guandan:arena                                当前版对基准，快速档
+ *   npm --prefix frontend run guandan:arena -- --mode=full                 完整档
+ *   npm --prefix frontend run guandan:arena -- --a=current --b=P8-01 --start=1 --deals=200
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -22,30 +22,32 @@ import {
   splitSeeds
 } from "./strategy-arena-pool";
 import type { Contestant } from "./strategy-arena-worker";
-import { arenaStrategy } from "./strategy-arena-strategies";
+import { resolveContestant } from "./strategy-arena-contestants";
 
 const options = readOptions(process.argv.slice(2));
 const mode = options.text("mode", "quick");
 if (mode !== "quick" && mode !== "full") throw new Error("--mode 只能是 quick 或 full");
-/** `--a=策略名`；加 `--a-parameters=文件` 时用调参输出的参数运行新策略。 */
-const contestant = (side: "a" | "b", fallback: string): Contestant => {
+const outputDir = resolve(options.text("out", DEFAULT_OUTPUT));
+/** `--a=策略名`；加 `--a-parameters=文件` 时用调参输出的参数运行该策略。 */
+const contestant = async (side: "a" | "b", fallback: string): Promise<Contestant> => {
+  const entry = await resolveContestant(options.text(side, fallback), outputDir);
   const file = options.text(`${side}-parameters`, "");
-  if (!file) return { name: arenaStrategy(options.text(side, fallback)).name };
+  if (!file) return entry;
   const tuned = JSON.parse(readFileSync(resolve(file), "utf8")) as {
     parameters: Partial<TacticalParameters>;
   };
   return {
-    name: `tactical-${basename(file, ".json")}`,
+    ...entry,
+    name: `${entry.name}-${basename(file, ".json")}`,
     parameters: { ...DEFAULT_PARAMETERS, ...tuned.parameters }
   };
 };
-const a = contestant("a", "tactical-v1");
-const b = contestant("b", "normal-vNext");
+const a = await contestant("a", "current");
+const b = await contestant("b", "P8-06");
 const [nameA, nameB] = [a.name, b.name];
 const start = options.integer("start", mode === "full" ? 7_000_000 : 1, 0);
-const deals = options.integer("deals", mode === "full" ? 208 : 26, 1);
+const deals = options.integer("deals", mode === "full" ? 1000 : 104, 1);
 const jobs = Math.min(deals, options.integer("jobs", DEFAULT_JOBS, 1));
-const outputDir = resolve(options.text("out", DEFAULT_OUTPUT));
 
 const started = Date.now();
 const pool = await openArenaPool(jobs, outputDir);

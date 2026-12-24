@@ -6,7 +6,14 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { DEFAULT_PARAMETERS, type TacticalParameters } from "@card-game/guandan-core";
-import { DEFAULT_JOBS, openArenaPool, readOptions, splitSeeds } from "./strategy-arena-pool";
+import { resolveContestant } from "./strategy-arena-contestants";
+import {
+  DEFAULT_JOBS,
+  DEFAULT_OUTPUT,
+  openArenaPool,
+  readOptions,
+  splitSeeds
+} from "./strategy-arena-pool";
 import { summarizePairs, type PairResult } from "./strategy-arena-runner";
 
 type Key = keyof TacticalParameters;
@@ -53,6 +60,7 @@ const resolveParameters = (base: TacticalParameters, offset: readonly number[]) 
 const base: TacticalParameters = existsSync(output)
   ? { ...DEFAULT_PARAMETERS, ...JSON.parse(readFileSync(output, "utf8")).parameters }
   : DEFAULT_PARAMETERS;
+const { module } = await resolveContestant("current", DEFAULT_OUTPUT);
 const pool = await openArenaPool(jobs);
 const center = keys.map(() => 0);
 const momentum = keys.map(() => 0);
@@ -73,8 +81,8 @@ for (let iteration = 1; iteration <= iterations; iteration += 1) {
           center.map((value, axis) => value + sign * SPREAD * noise[axis])
         );
       return {
-        a: { name: "plus", parameters: shifted(1) },
-        b: { name: "minus", parameters: shifted(-1) },
+        a: { name: "plus", module, parameters: shifted(1) },
+        b: { name: "minus", module, parameters: shifted(-1) },
         seeds: splitSeeds(
           start + (((iteration * directions + index) * deals) % 800_000),
           deals,
@@ -97,8 +105,8 @@ for (let iteration = 1; iteration <= iterations; iteration += 1) {
     save(iteration);
     const check = await pool.run(
       splitSeeds(900_000_000 + iteration * 1000, 140, 10).map((seeds) => ({
-        a: { name: "tuned", parameters: resolveParameters(base, center) },
-        b: { name: "base", parameters: base },
+        a: { name: "tuned", module, parameters: resolveParameters(base, center) },
+        b: { name: "base", module, parameters: base },
         seeds
       }))
     );

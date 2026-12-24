@@ -4,13 +4,13 @@ import { mkdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "vite";
+import { bundle } from "./strategy-arena-contestants";
 import type { ArenaJob, ArenaJobResult } from "./strategy-arena-worker";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_OUTPUT = resolve(here, "../../temp/strategy-arena");
-/** 留一个核给系统，避免把电脑占满。 */
-export const DEFAULT_JOBS = Math.max(1, availableParallelism() - 1);
+/** 留两个线程给系统，避免把电脑占满。 */
+export const DEFAULT_JOBS = Math.max(1, availableParallelism() - 2);
 
 export function readOptions(argv: readonly string[]) {
   const options = Object.fromEntries(
@@ -38,18 +38,7 @@ export interface ArenaPool {
 export async function openArenaPool(size: number, outputDir = DEFAULT_OUTPUT): Promise<ArenaPool> {
   mkdirSync(outputDir, { recursive: true });
   const file = `worker-${process.pid}.mjs`;
-  await build({
-    configFile: false,
-    logLevel: "error",
-    build: {
-      ssr: resolve(here, "strategy-arena-worker.ts"),
-      outDir: outputDir,
-      emptyOutDir: false,
-      minify: false,
-      rollupOptions: { output: { entryFileNames: file } }
-    },
-    ssr: { noExternal: true }
-  });
+  await bundle(resolve(here, "strategy-arena-worker.ts"), outputDir, file);
   const workers = Array.from({ length: size }, () => fork(resolve(outputDir, file)));
   return {
     run(jobs) {
