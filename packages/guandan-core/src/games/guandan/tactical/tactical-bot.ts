@@ -1,6 +1,6 @@
 // Shared Guandan core source.
 /**
- * tactical-v1：理牌 → 记牌 → 比较各种出法之后的局面 → 抽样推演 → 选择。
+ * tactical-v1：理牌 → 记牌 → 比较各种出法之后的局面 → 残局精算或抽样推演 → 选择。
  * 输入只含自己的手牌和公开信息；同一局面必得同一选择。
  */
 import type { PatternInterpretation } from "../patterns";
@@ -8,7 +8,8 @@ import { recognizePatterns } from "../patterns";
 import type { BotView } from "../bot-view";
 import type { TurnAction } from "../turns";
 import { generateCandidates, type Candidate } from "./candidates";
-import { TacticalEvaluator } from "./evaluation";
+import { isEndgame, solveOptions } from "./endgame";
+import { SURE_WIN, TacticalEvaluator } from "./evaluation";
 import { changeCard, createHandModel, rankIndex } from "./hand-model";
 import { DEFAULT_PARAMETERS, type TacticalParameters } from "./parameters";
 import { isBombType, PARTNER, PublicMemory, type Play } from "./public-memory";
@@ -162,23 +163,33 @@ const SEARCH_WIDTH = 8;
 /** 评估得分超过它，说明已确认必胜或能一手走完，不需要深入比较。 */
 const DECIDED = 10;
 
-/** 在评估公式的前几名里，再用抽样推演深入比较，从高到低排列。 */
+/** 在评估公式的前几名里，再用抽样推演和残局精算深入比较，从高到低排列。 */
 function refine(
   view: TacticalView,
   parameters: TacticalParameters,
 ): readonly Option[] {
   const situation = analyse(view, parameters);
   const { cards, current, memory, evaluator, levelIndex, options } = situation;
-  const shortlist = options.slice(0, SEARCH_WIDTH);
+  let shortlist = options.slice(0, SEARCH_WIDTH);
   const pass = options.find((option) => !option.candidate);
   if (pass && !shortlist.includes(pass)) shortlist.push(pass);
-  if (
-    parameters.worlds <= 0 ||
-    shortlist.length < 2 ||
-    shortlist[0].score >= DECIDED
-  )
+  const endgame = isEndgame(view.remainingCardCounts, parameters);
+  const sure =
+    shortlist[0]?.score >= DECIDED &&
+    Object.values(view.remainingCardCounts).every((count) => count > 0);
+  if (endgame && options[0]?.score < Number.POSITIVE_INFINITY) {
+    // 还没人走完而有几种必胜出法：只在它们之间精算升级数。
+    // 已有人走完：“必胜”只表示自己走得掉，不代表升级数最好，与其他出法一起比。
+    if (sure) shortlist = shortlist.filter(({ score }) => score >= DECIDED);
+    shortlist = shortlist.map((option) =>
+      option.score >= DECIDED
+        ? { ...option, score: option.score - SURE_WIN }
+        : option,
+    );
+  } else if (parameters.worlds <= 0 || options[0]?.score >= DECIDED)
     return options;
-  const searched = shortlist.map(({ candidate, score }) => {
+  if (shortlist.length < 2) return options;
+  const compared = shortlist.map(({ candidate, score }) => {
     const used = new Set(candidate?.cards);
     return {
       play: candidate,
@@ -189,21 +200,32 @@ function refine(
       prior: score,
     };
   });
-  const totals = searchOptions(
-    searched,
-    {
-      self: view.selfSeat,
-      level: view.levelRank,
-      levelIndex,
-      remaining: view.remainingCardCounts,
-      current,
-      holder: view.highestSeat,
-      publicActions: view.publicActions ?? [],
-      memory,
-      evaluator,
-    },
-    parameters,
-  );
+  const context = {
+    self: view.selfSeat,
+    level: view.levelRank,
+    levelIndex,
+    remaining: view.remainingCardCounts,
+    current,
+    holder: view.highestSeat,
+    publicActions: view.publicActions ?? [],
+    memory,
+    evaluator,
+  };
+  const sampled =
+    parameters.worlds > 0 && !sure
+      ? searchOptions(compared, context, parameters)
+      : undefined;
+  const solved = endgame
+    ? solveOptions(
+        createHandModel(cards, view.levelRank),
+        compared,
+        sampled ?? shortlist.map(({ score }) => score),
+        context,
+        parameters,
+      )
+    : undefined;
+  const totals = solved ?? sampled;
+  if (!totals) return options;
   return shortlist
     .map((option, index) => ({ ...option, score: totals[index] }))
     .sort((left, right) => right.score - left.score);

@@ -86,6 +86,15 @@ export interface TacticalParameters {
   /** 推演中平时愿意用大牌压、愿意拆牌压的程度。 */
   readonly simControl: number;
   readonly simSplit: number;
+
+  /** 残局精算：最多假设多少副隐藏手牌；0 表示不精算。 */
+  readonly endgameWorlds: number;
+  /** 四家剩牌总数不超过它时才精算。 */
+  readonly endgameCards: number;
+  /** 单次决策最多展开多少个局面。 */
+  readonly endgameNodes: number;
+  /** 精算中已有的得分每相差 1，相当于精算结果相差多少级。 */
+  readonly endgamePrior: number;
 }
 
 export const DEFAULT_PARAMETERS: TacticalParameters = {
@@ -141,4 +150,8 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   simBombIdle: 0.08,
   simControl: 0.5,
   simSplit: 0.3,
+  endgameWorlds: 24,
+  endgameCards: 40,
+  endgameNodes: 50000,
+  endgamePrior: 0.1,
 };
