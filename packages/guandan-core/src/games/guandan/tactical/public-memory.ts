@@ -26,6 +26,9 @@ export interface Play {
 export const isBombType = (type: PatternType): boolean =>
   type === "normal-bomb" || type === "straight-flush" || type === "four-jokers";
 
+/** 出牌顺序：东 → 北 → 西 → 南。 */
+export const TURN_ORDER: readonly Seat[] = ["east", "north", "west", "south"];
+
 export const PARTNER: Readonly<Record<Seat, Seat>> = {
   east: "west",
   west: "east",

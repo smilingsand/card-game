@@ -13,11 +13,13 @@ import {
   type HandModel,
 } from "./hand-model";
 import { HandPlanner, type GroupCosts } from "./hand-planner";
-import { isBombType, type Play, type PublicMemory } from "./public-memory";
+import {
+  isBombType,
+  TURN_ORDER,
+  type Play,
+  type PublicMemory,
+} from "./public-memory";
 import type { TacticalParameters } from "./parameters";
-
-/** 出牌顺序：东 → 北 → 西 → 南。 */
-const TURN_ORDER: readonly Seat[] = ["east", "north", "west", "south"];
 
 /** 已确认“这手没人压得住、之后每手也都收得回来”时的加分，压过其他一切考虑。 */
 const SURE_WIN = 20;
@@ -36,7 +38,7 @@ export interface Table {
 
 export class TacticalEvaluator {
   /** 平时理牌：总代价最低。 */
-  private readonly planner: HandPlanner;
+  readonly planner: HandPlanner;
   /** 收尾理牌：每一手都收得回来的把握最大，其次手数最少。 */
   private readonly finisher: HandPlanner;
   /** 依出牌顺序排在自己之后的三家：下家、对家、上家。 */

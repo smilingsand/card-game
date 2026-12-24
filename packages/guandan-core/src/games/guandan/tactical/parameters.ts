@@ -60,6 +60,21 @@ export interface TacticalParameters {
   readonly bombWillNear: number;
   /** 某家曾对同牌型、不更大的牌过牌时，对“他压不住”的相信程度。 */
   readonly passTrust: number;
+
+  /** 抽样推演：假设多少副隐藏手牌；0 表示不推演。 */
+  readonly worlds: number;
+  /** 评估得分每相差 1，相当于推演结果相差多少级。 */
+  readonly priorWeight: number;
+  /** 头游本身（相对于升级数）的额外权重。 */
+  readonly headBonus: number;
+  /** 推演中各家用炸弹拦截的意愿：对手剩 5 张内 / 10 张内 / 自己手数少 / 平时。 */
+  readonly simBombUrgent: number;
+  readonly simBombNear: number;
+  readonly simBombFew: number;
+  readonly simBombIdle: number;
+  /** 推演中平时愿意用大牌压、愿意拆牌压的程度。 */
+  readonly simControl: number;
+  readonly simSplit: number;
 }
 
 export const DEFAULT_PARAMETERS: TacticalParameters = {
@@ -100,4 +115,13 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   bombWill: 0.136,
   bombWillNear: 0.809,
   passTrust: 0.207,
+  worlds: 0,
+  priorWeight: 2,
+  headBonus: 1,
+  simBombUrgent: 0.95,
+  simBombNear: 0.55,
+  simBombFew: 0.5,
+  simBombIdle: 0.08,
+  simControl: 0.5,
+  simSplit: 0.3,
 };
