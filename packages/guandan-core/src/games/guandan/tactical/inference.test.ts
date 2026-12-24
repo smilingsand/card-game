@@ -8,6 +8,7 @@ import {
   FEATURE_COUNT,
   FEATURE_NAMES,
   KINDS,
+  type ObservedAction,
   SeatOdds,
   unseenKinds,
 } from "./inference";
@@ -16,7 +17,13 @@ import { InferenceNet } from "./inference-net";
 import { INFERENCE_WEIGHTS } from "./inference-weights";
 import { DEFAULT_PARAMETERS } from "./parameters";
 import { Dice } from "./playout";
-import { atLeast, observe, PublicMemory, TURN_ORDER } from "./public-memory";
+import {
+  atLeast,
+  observe,
+  PublicMemory,
+  TURN_ORDER,
+  type Play,
+} from "./public-memory";
 import {
   describeAction,
   reshuffleHidden,
@@ -121,18 +128,27 @@ describe("由出牌推断手牌", () => {
     expect(memory.beats("east", single(3))).toBeGreaterThan(0);
   });
 
-  it("放过小单张的人，更不像有稍大的单张", () => {
-    const setup = setUp(MIDDLE, 1);
-    const passes = [
+  it("开局放过小单张的人，更不像有稍大的散单", () => {
+    // 南家领出单张 8 之后，东家过牌或尚未行动。
+    const setup = setUp(
       {
-        seat: "east" as const,
-        current: { type: "single", strength: 8, size: 1 } as const,
-        holder: "south" as const,
+        hand: "3s 3h 4s 4h 5s 5h 5d 6s 6h 7s 7h 7d 9s 9h 10s 10h 10d Js Qs Qh Ks Kh Kd As Ah sj",
+        counts: { east: 27, north: 27, west: 27 },
       },
-    ];
+      1,
+    );
+    const eight: Play = { type: "single", strength: 8, size: 1 };
+    const counts = new Uint8Array(15);
+    counts[rankIndex("8")] = 1;
+    const lead: ObservedAction = { seat: "south", play: eight, counts };
+    const pass: ObservedAction = {
+      seat: "east",
+      current: eight,
+      holder: "south",
+    };
     const net = new InferenceNet();
-    const chance = (actions: typeof passes) => {
-      const unseen = unseenKinds(setup.memory.unseen);
+    const unseen = unseenKinds(setup.memory.unseen);
+    const looseSingles = (actions: readonly ObservedAction[]) => {
       const evidence = gatherEvidence({
         self: "south",
         seats: TURN_ORDER.slice(0, 3),
@@ -142,14 +158,17 @@ describe("由出牌推断手牌", () => {
         own: createHandModel(setup.cards, "2"),
         levelIndex: 0,
       });
-      const joint = new Allocation(
+      const [east] = new Allocation(
         unseen,
-        [12, 9, 15],
+        [27, 27, 27],
         evidence.map((rows) => net.tilts(rows)),
+      ).shares;
+      return (["9", "10", "J", "Q"] as const).reduce(
+        (sum, rank) => sum + east[rankIndex(rank) * 9 + 1],
+        0,
       );
-      return new SeatOdds(joint.shares[0], 12, 0).holds(rankIndex("J"), 1);
     };
-    expect(chance(passes)).toBeLessThan(chance([]));
+    expect(looseSingles([lead, pass])).toBeLessThan(looseSingles([lead]));
   });
 
   it("轮空一圈后视为重新领牌", () => {
