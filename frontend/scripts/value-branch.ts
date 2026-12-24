@@ -47,10 +47,17 @@ const { rankTacticalDecisions } = mainModule
 const baseline = { ...DEFAULT_PARAMETERS, worlds: 0 };
 /** 挑候选用的推演：不加先验，先验由 pickCandidates 另加。 */
 const judge = { ...main, worlds: 24, priorWeight: 0 };
+const cardsLeft = (view: TacticalView) =>
+  Object.values(view.remainingCardCounts).reduce((sum, count) => sum + count, 0);
+/** 四家总剩牌不超过它以后，续打一律只用公式，省时。 */
+const CHEAP_FINISH = 24;
 /** 分叉之后四家用的打法：缺省为只用公式（快）；--finish=main 改用主线版本，学到的是对强打法的估值。 */
 const follow =
   option("finish", "formula") === "main"
-    ? (view: TacticalView) => rankTacticalDecisions(view, main, 1)
+    ? (view: TacticalView) =>
+        cardsLeft(view) > CHEAP_FINISH
+          ? rankTacticalDecisions(view, main, 1)
+          : rankTacticalActions(view, baseline, 1)
     : (view: TacticalView) => rankTacticalActions(view, baseline, 1);
 let group = 0;
 const logFile = option("out", "branch.jsonl");
@@ -76,8 +83,7 @@ const actionKey = (action: TurnAction) =>
  */
 function pickCandidates(table: Table, random: () => number): readonly TacticalDecision[] {
   const view = table.view();
-  if (Object.values(view.remainingCardCounts).reduce((sum, count) => sum + count, 0) <= least)
-    return [];
+  if (cardsLeft(view) <= least) return [];
   const ranked = rankTacticalActions(view, baseline, 9);
   if (ranked.length < 2 || ranked[0].score >= 10) return [];
   const picked = new Map([[actionKey(ranked[0].action), ranked[0]]]);
