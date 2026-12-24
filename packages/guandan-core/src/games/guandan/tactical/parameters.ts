@@ -67,6 +67,10 @@ export interface TacticalParameters {
 
   /** 抽样推演：假设多少副隐藏手牌；0 表示不推演。 */
   readonly worlds: number;
+  /** 先抽这么多副，按整手牌与出牌记录是否相符加权，再重抽出 worlds 副；0 为不加权。 */
+  readonly draftWorlds: number;
+  /** 对这种加权的相信程度：0 为不加权，1 为完全按训练结果。 */
+  readonly draftTrust: number;
   /** 评估得分每相差 1，相当于推演结果相差多少级。 */
   readonly priorWeight: number;
   /** 终局估值与简化打法推演各占的权重；0 表示不用。 */
@@ -131,6 +135,8 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   inferenceTrust: 1,
   inferenceInFormula: 0,
   worlds: 60,
+  draftWorlds: 180,
+  draftTrust: 0.5,
   priorWeight: 1,
   valueWeight: 1,
   playoutWeight: 0.4,

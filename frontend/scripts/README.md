@@ -37,6 +37,22 @@ npx vite-node --script scripts/teamwork-lab.ts --module=<策略打包文件> --s
 - `teamwork-lab.ts`：把首选换成另一种出法打完整局，按情形统计哪类选择有系统性错误。
 - 策略打包文件：擂台把历史版本留在 `temp/strategy-baselines/`。
 
+重新训练推断网络（`inference-net-weights.ts`）和整手牌加权（`world-weights.ts`）：
+
+```bash
+npx vite-node --script scripts/inference-games.ts --start=30300000 --games=2400 --old=<旧版打包文件> --out=g.jsonl
+npx vite-node --script scripts/inference-dump.ts --in=g.jsonl --out=d --every=5
+python scripts/inference-train.py --data d --out net.npz --epochs 5
+python scripts/inference-export.py net.npz <tactical 目录>
+npx vite-node --script scripts/world-dump.ts --in=g.jsonl --out=w --every=6
+python scripts/world-train.py --data w --out world.npz
+python scripts/inference-export.py world.npz <tactical 目录> WORLD_WEIGHTS
+npx vite-node --script scripts/world-check.ts --in=<留出牌谱> --trusts=0.25,0.5,1
+```
+
+- 牌谱混合多种打法（含随机扰动和不用本项目公式的“随意玩家”），避免只适应机器人的习惯；`--mix=vnext:1` 的牌谱只作留出检验，不参与训练。
+- 换网络后，抽样分布随之改变，整手牌加权必须重新导出数据并重训。
+
 ## 旧策略
 
 `normal-vNext` 只用于离线对照，以及 `tactical-v1` 意外给不出合法动作时的兜底，产品里没有切换开关。线上版需要退回时，在 Vercel 重新发布之前的部署。

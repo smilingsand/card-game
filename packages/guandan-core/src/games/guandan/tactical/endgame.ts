@@ -11,15 +11,9 @@ import { HandGraph, powerOf, typeCode } from "./hand-graph";
 import type { HandModel } from "./hand-model";
 import { HandPlanner, uniformGroupCosts } from "./hand-planner";
 import type { TacticalParameters } from "./parameters";
-import { Dice } from "./playout";
 import { TURN_ORDER } from "./public-memory";
-import {
-  createDealer,
-  seedOf,
-  startAfter,
-  type SearchContext,
-  type SearchOption,
-} from "./search";
+import { startAfter, type SearchContext, type SearchOption } from "./search";
+import type { World } from "./worlds";
 
 /** 算完的假设少于它就不采用。 */
 const FEWEST_WORLDS = 4;
@@ -58,7 +52,7 @@ export function isEndgame(
 
 /**
  * 返回各候选的综合得分，单位为级，顺序与输入一致；算不出来时返回空。
- * hand 是出牌前的手牌，priors 是评估公式或抽样推演已给出的得分。
+ * worlds 是假设的牌面，hand 是出牌前的手牌，priors 是评估公式或抽样推演已给出的得分。
  */
 export function solveOptions(
   hand: HandModel,
@@ -66,6 +60,7 @@ export function solveOptions(
   priors: readonly number[],
   context: SearchContext,
   settings: TacticalParameters,
+  worlds: readonly World[],
 ): readonly number[] | undefined {
   const { levelIndex, memory } = context;
   const self = TURN_ORDER.indexOf(context.self);
@@ -84,8 +79,6 @@ export function solveOptions(
   const own = new HandGraph(hand, levelIndex, planner);
   const mine = options.map((option) => own.nodeOf(option.after));
   const starts = options.map((option) => startAfter(option, context));
-  const dice = new Dice(seedOf(options, context));
-  const deal = createDealer(memory, seats, counts, dice);
   const known = new Map<string, HandGraph>();
   const graphOf = (held: HandModel): HandGraph => {
     const key = `${held.suits.join("")}${held.wilds}${held.counts[13]}${held.counts[14]}`;
@@ -103,8 +96,8 @@ export function solveOptions(
   let active = options.map((_, index) => index);
   let failed = 0;
   let differs = false;
-  for (let world = 0; world < settings.endgameWorlds; world += 1) {
-    const graphs = [own, ...deal().map(graphOf)];
+  for (const { hands } of worlds.slice(0, settings.endgameWorlds)) {
+    const graphs = [own, ...hands.map(graphOf)];
     const roots = graphs.map((graph) => graph.root);
     const states = active.map((index): SolverState => {
       const { current, holder, turn, finished } = starts[index];

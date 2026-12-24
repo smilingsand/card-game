@@ -9,7 +9,7 @@ const ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /** 权重按 16 位整数存成 base64（小端），再乘以各自的比例。 */
-function decode(text: string, scale: number): Float32Array {
+export function decode(text: string, scale: number): Float32Array {
   const values = new Float32Array(Math.floor((text.length * 6) / 16));
   let bits = 0;
   let held = 0;
@@ -39,9 +39,6 @@ export type NetWeights = Readonly<
   >
 >;
 
-/** 两个输出：平均升级数（已除以 3）、平均胜负（−1 到 1）。 */
-const OUTPUTS = 2;
-
 /**
  * 第一层是对输入的线性累加，因此可以把“候选”和“假设的手牌”两部分分别算好再相加，
  * 每一对组合只需重算后两层。
@@ -55,7 +52,8 @@ export class ValueNet {
   private readonly b3: Float32Array;
   private readonly skip: Float32Array;
   private readonly hidden: Float32Array;
-  /** 累加结果的长度：第一层各单元，末尾是直连两个输出的部分。 */
+  private readonly results: Float32Array;
+  /** 累加结果的长度：第一层各单元，末尾是直连各输出的部分。 */
   readonly width: number;
 
   constructor(weights: NetWeights, inputs: number) {
@@ -69,8 +67,9 @@ export class ValueNet {
     this.b3 = load("b3");
     this.skip = load("skip");
     this.hidden = new Float32Array(this.b2.length);
-    this.width = this.b1.length + OUTPUTS;
-    if (this.skip.length !== inputs * OUTPUTS)
+    this.results = new Float32Array(this.b3.length);
+    this.width = this.b1.length + this.b3.length;
+    if (this.skip.length !== inputs * this.b3.length)
       throw new Error("估值权重与输入不匹配，需要重新训练");
   }
 
@@ -78,22 +77,24 @@ export class ValueNet {
   accumulate(input: Float32Array, first: number, sum: Float32Array): void {
     const { w1, skip } = this;
     const units = this.b1.length;
+    const outputs = this.b3.length;
     for (let index = 0; index < input.length; index += 1) {
       const value = input[index];
       if (value === 0) continue;
       const row = (first + index) * units;
       for (let unit = 0; unit < units; unit += 1)
         sum[unit] += value * w1[row + unit];
-      for (let output = 0; output < OUTPUTS; output += 1)
-        sum[units + output] += value * skip[(first + index) * OUTPUTS + output];
+      for (let output = 0; output < outputs; output += 1)
+        sum[units + output] += value * skip[(first + index) * outputs + output];
     }
   }
 
-  /** 由累加结果算出估值，单位为级：升级数 + 头游奖励 × 胜负，正数对自己一方有利。 */
-  estimate(sum: Float32Array, headBonus: number): number {
-    const { b1, w2, b2, w3, b3, hidden } = this;
+  /** 由累加结果算出各个输出；返回值会被下一次调用覆盖。 */
+  outputs(sum: Float32Array): Float32Array {
+    const { b1, w2, b2, w3, b3, hidden, results } = this;
     const units = b1.length;
     const width = b2.length;
+    const count = b3.length;
     hidden.set(b2);
     for (let unit = 0; unit < units; unit += 1) {
       const value = sum[unit] + b1[unit];
@@ -101,13 +102,21 @@ export class ValueNet {
       const row = unit * width;
       for (let to = 0; to < width; to += 1) hidden[to] += value * w2[row + to];
     }
-    let swing = b3[0] + sum[units];
-    let head = b3[1] + sum[units + 1];
-    for (let to = 0; to < width; to += 1)
-      if (hidden[to] > 0) {
-        swing += hidden[to] * w3[to * OUTPUTS];
-        head += hidden[to] * w3[to * OUTPUTS + 1];
-      }
+    for (let output = 0; output < count; output += 1) {
+      let value = b3[output] + sum[units + output];
+      for (let to = 0; to < width; to += 1)
+        if (hidden[to] > 0) value += hidden[to] * w3[to * count + output];
+      results[output] = value;
+    }
+    return results;
+  }
+
+  /**
+   * 终局估值，单位为级：升级数 + 头游奖励 × 胜负，正数对自己一方有利。
+   * 网络的两个输出是平均升级数（已除以 3）和平均胜负（−1 到 1）。
+   */
+  estimate(sum: Float32Array, headBonus: number): number {
+    const [swing, head] = this.outputs(sum);
     return 3 * swing + headBonus * head;
   }
 }

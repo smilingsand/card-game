@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Seat } from "../../../platform/types";
 import { projectPublicActions } from "../public-action-projection";
-import { rankIndex } from "./hand-model";
+import { createHandModel, rankIndex } from "./hand-model";
 import {
   Allocation,
   CLASS_COUNT,
@@ -9,9 +9,10 @@ import {
   FEATURE_NAMES,
   KINDS,
   SeatOdds,
-  seatFeatures,
   unseenKinds,
 } from "./inference";
+import { gatherEvidence } from "./inference-evidence";
+import { InferenceNet } from "./inference-net";
 import { INFERENCE_WEIGHTS } from "./inference-weights";
 import { DEFAULT_PARAMETERS } from "./parameters";
 import { Dice } from "./playout";
@@ -62,8 +63,8 @@ describe("由出牌推断手牌", () => {
   it("没有证据时与均匀随机完全一致", () => {
     const { memory, levelIndex } = setUp(MIDDLE, 0);
     const kinds = unseenKinds(memory.unseen);
-    const blank = [0, 1, 2].map(() => new Float64Array(KINDS * FEATURE_COUNT));
-    const joint = new Allocation(kinds, [12, 9, 15], blank, INFERENCE_WEIGHTS);
+    const blank = [0, 1, 2].map(() => new Float64Array(KINDS));
+    const joint = new Allocation(kinds, [12, 9, 15], blank);
     const odds = new SeatOdds(joint.shares[0], 12, levelIndex);
     for (let rank = 0; rank < 15; rank += 1)
       for (const need of [1, 2, 3])
@@ -129,14 +130,22 @@ describe("由出牌推断手牌", () => {
         holder: "south" as const,
       },
     ];
+    const net = new InferenceNet();
     const chance = (actions: typeof passes) => {
+      const unseen = unseenKinds(setup.memory.unseen);
+      const evidence = gatherEvidence({
+        self: "south",
+        seats: TURN_ORDER.slice(0, 3),
+        remaining: setup.remaining,
+        actions,
+        unseen,
+        own: createHandModel(setup.cards, "2"),
+        levelIndex: 0,
+      });
       const joint = new Allocation(
-        unseenKinds(setup.memory.unseen),
+        unseen,
         [12, 9, 15],
-        TURN_ORDER.slice(0, 3).map((seat) =>
-          seatFeatures(seat, "west", setup.remaining, actions, 0),
-        ),
-        INFERENCE_WEIGHTS,
+        evidence.map((rows) => net.tilts(rows)),
       );
       return new SeatOdds(joint.shares[0], 12, 0).holds(rankIndex("J"), 1);
     };

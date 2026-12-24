@@ -7,12 +7,7 @@
 import type { Seat } from "../../../platform/types";
 import type { PublicActionProjection } from "../public-action-projection";
 import type { TacticalEvaluator } from "./evaluation";
-import {
-  RANK_COUNT,
-  strengthOf,
-  type HandModel,
-  type LevelRank,
-} from "./hand-model";
+import { strengthOf, type HandModel, type LevelRank } from "./hand-model";
 import {
   Dice,
   Playout,
@@ -24,7 +19,6 @@ import {
 } from "./playout";
 import type { TacticalParameters } from "./parameters";
 import { TURN_ORDER, type Play, type PublicMemory } from "./public-memory";
-import { quickSplit } from "./quick-split";
 import { VALUE_FEATURE_COUNT, ValueFeatures } from "./value-features";
 import { ValueNet } from "./value-net";
 import { VALUE_WEIGHTS } from "./value-weights";
@@ -37,6 +31,7 @@ import {
   type PlayoutOutcome,
   type WorldHand,
 } from "./world-features";
+import { seedOf, type World } from "./worlds";
 
 export interface SearchOption {
   /** 出这手牌之后自己剩下的牌；play 为空表示过牌。 */
@@ -60,27 +55,20 @@ export interface SearchContext {
 
 let sharedNet: ValueNet | undefined;
 
-/** 返回各候选的综合得分，单位为级，顺序与输入一致。 */
+/** 在假设的牌面 worlds 上比较各候选，返回综合得分，单位为级，顺序与输入一致。 */
 export function searchOptions(
   options: readonly SearchOption[],
   context: SearchContext,
   settings: TacticalParameters,
+  worlds: readonly World[],
 ): readonly number[] {
-  const { levelIndex, memory } = context;
   const totals = options.map(({ prior }) => prior * settings.priorWeight);
-  const self = TURN_ORDER.indexOf(context.self);
-  const seats = [1, 2, 3].map((offset) => TURN_ORDER[(self + offset) % 4]);
-  const counts = seats.map((seat) => context.remaining[seat]);
-  const dice = new Dice(seedOf(options, context));
-  const deal = createDealer(memory, seats, counts, dice);
+  // 与抽样牌面错开，避免推演的随机数和牌面相关。
+  const dice = new Dice(seedOf(context) ^ 0x5bd1e995);
   const valuer = new WorldValuer(options, context);
   const simulator = new Simulator(options, context);
-  const worlds = Math.max(1, settings.worlds);
-  for (let world = 0; world < worlds; world += 1) {
-    const others = deal().map((model) => ({
-      model,
-      split: quickSplit(model, levelIndex),
-    }));
+  for (const { hands, splits } of worlds.slice(0, settings.worlds)) {
+    const others = hands.map((model, seat) => ({ model, split: splits[seat] }));
     // 各候选用同一副假设的牌和同一串随机数，差异只来自出法本身。
     const seed = Math.floor(dice.next() * 4294967296);
     valuer.enter(others);
@@ -91,7 +79,7 @@ export function searchOptions(
           valuer.estimate(index, outcome, settings.headBonus) +
           settings.playoutWeight *
             (outcome.swing + settings.headBonus * outcome.head)) /
-        worlds;
+        settings.worlds;
     }
   }
   return totals;
@@ -260,136 +248,4 @@ function trailingPasses(actions: readonly PublicActionProjection[]): number {
   for (const action of actions)
     if (action.type === "pass" && action.sequence > latest) passes += 1;
   return passes;
-}
-
-/** 牌的编号：0–51 为 花色 * 13 + 点数，52 逢人配，53 小王，54 大王。 */
-const WILD = 52;
-function unseenCards(unseen: HandModel): Uint8Array {
-  const cards: number[] = [];
-  for (let code = 0; code < 52; code += 1)
-    for (let copy = 0; copy < unseen.suits[code]; copy += 1) cards.push(code);
-  for (let copy = 0; copy < unseen.wilds; copy += 1) cards.push(WILD);
-  for (let rank = 13; rank < RANK_COUNT; rank += 1)
-    for (let copy = 0; copy < unseen.counts[rank]; copy += 1)
-      cards.push(WILD + rank - 12);
-  return Uint8Array.from(cards);
-}
-
-function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
-  const hand: HandModel = {
-    counts: new Uint8Array(RANK_COUNT),
-    suits: new Uint8Array(52),
-    wilds: 0,
-    size: count,
-  };
-  for (let index = from; index < from + count; index += 1) {
-    const code = deck[index];
-    if (code < WILD) {
-      hand.suits[code] += 1;
-      hand.counts[code % 13] += 1;
-    } else if (code === WILD) hand.wilds += 1;
-    else hand.counts[code - WILD + 12] += 1;
-  }
-  return hand;
-}
-
-/**
- * 返回发牌函数：每次假设一副其他三家的手牌，顺序与 seats 一致（下家、对家、上家）。
- * 有推断时按推断抽各点数的张数，再在同点的牌里随机定花色；没有推断时均匀洗牌。
- */
-export function createDealer(
-  memory: PublicMemory,
-  seats: readonly Seat[],
-  counts: readonly number[],
-  dice: Dice,
-): () => readonly HandModel[] {
-  const joint = memory.allocation();
-  if (!joint) {
-    const deck = unseenCards(memory.unseen);
-    return () => {
-      shuffle(deck, dice);
-      let from = 0;
-      return counts.map((count) => {
-        from += count;
-        return dealHand(deck, from - count, count);
-      });
-    };
-  }
-  const flushes = seats.map((seat, index) =>
-    counts[index] >= 5 ? memory.hiddenFlush(seat) : undefined,
-  );
-  const random = () => dice.next();
-  return () => {
-    const left = memory.unseen.suits.slice();
-    const hands = counts.map((size): HandModel => ({
-      counts: new Uint8Array(RANK_COUNT),
-      suits: new Uint8Array(52),
-      wilds: 0,
-      size,
-    }));
-    const give = (hand: HandModel, code: number) => {
-      left[code] -= 1;
-      hand.suits[code] += 1;
-      hand.counts[code % 13] += 1;
-    };
-    let reserved: Uint8Array[] | undefined;
-    flushes.forEach((flush, seat) => {
-      if (!flush || random() >= flush.chance) return;
-      const open = flush.windows.filter(({ codes }) =>
-        codes.every((code) => left[code] > 0),
-      );
-      let point = random() * open.reduce((sum, item) => sum + item.chance, 0);
-      const chosen = open.find((item) => (point -= item.chance) < 0);
-      if (!chosen) return;
-      reserved ??= hands.map(() => new Uint8Array(RANK_COUNT + 1));
-      for (const code of chosen.codes) {
-        give(hands[seat], code);
-        reserved[seat][code % 13] += 1;
-      }
-    });
-    const total = new Uint8Array(13);
-    left.forEach((count, code) => (total[code % 13] += count));
-    joint.sample(random, reserved).forEach((share, seat) => {
-      const hand = hands[seat];
-      hand.wilds = share[RANK_COUNT];
-      for (let rank = 13; rank < RANK_COUNT; rank += 1)
-        hand.counts[rank] = share[rank];
-      for (let rank = 0; rank < 13; rank += 1)
-        for (let taken = 0; taken < share[rank]; taken += 1) {
-          let pick = Math.floor(random() * total[rank]);
-          let code = rank;
-          while (pick >= left[code]) {
-            pick -= left[code];
-            code += 13;
-          }
-          total[rank] -= 1;
-          give(hand, code);
-        }
-    });
-    return hands;
-  };
-}
-
-function shuffle(deck: Uint8Array, dice: Dice): void {
-  for (let index = deck.length - 1; index > 0; index -= 1) {
-    const other = Math.floor(dice.next() * (index + 1));
-    const card = deck[index];
-    deck[index] = deck[other];
-    deck[other] = card;
-  }
-}
-
-export function seedOf(
-  options: readonly SearchOption[],
-  context: SearchContext,
-): number {
-  let hash = 0x811c9dc5;
-  const mix = (value: number) => {
-    hash = Math.imul(hash ^ value, 0x01000193);
-  };
-  for (const count of context.memory.unseen.suits) mix(count);
-  for (const seat of TURN_ORDER) mix(context.remaining[seat]);
-  mix(context.publicActions.length);
-  mix(options.length);
-  return hash;
 }

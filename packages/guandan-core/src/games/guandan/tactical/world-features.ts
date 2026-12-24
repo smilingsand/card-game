@@ -34,7 +34,8 @@ export interface PlayoutOutcome {
 }
 
 /** 每家手牌的项数：单张 16、对子 16、三张与三带二 14、连续牌型 3 × 3、炸弹 7、汇总 8、各点数张数 17。 */
-export const WORLD_HAND_FEATURES = 87;
+export const SPLIT_FEATURES = 70;
+export const WORLD_HAND_FEATURES = SPLIT_FEATURES + 17;
 /** 每家与桌面牌关系的项数。 */
 export const WORLD_CROSS_FEATURES = 5;
 /** 简化推演的结果：平均升级数、平均胜负。 */
@@ -51,8 +52,22 @@ const CONTROL = [15, 14, 13, 13, 11, 10, 12];
 export function fillWorldHand(
   out: Float32Array,
   offset: number,
-  { split: hand, model }: WorldHand,
+  { split, model }: WorldHand,
   levelIndex: number,
+): void {
+  fillSplit(out, offset, split);
+  // 分手只取一种分法，原始张数补上它丢掉的信息。
+  const at = offset + SPLIT_FEATURES;
+  for (let rank = 0; rank < RANK_COUNT; rank += 1)
+    out[at - 2 + strengthOf(rank, levelIndex)] = model.counts[rank] / 4;
+  out[at + 16] = model.wilds / 2;
+}
+
+/** 只描述分手结果：各牌型的大小分布、炸弹、弱牌数和总手数。 */
+export function fillSplit(
+  out: Float32Array,
+  offset: number,
+  hand: SplitHand,
 ): void {
   let weak = 0;
   let weakSingles = 0;
@@ -85,10 +100,6 @@ export function fillWorldHand(
   out[at + 5] = groups <= 2 && hand.cards > 0 ? 1 : 0;
   out[at + 6] = weak <= 1 && hand.cards > 0 ? 1 : 0;
   out[at + 7] = weak <= 2 && hand.cards > 0 ? 1 : 0;
-  // 分手只取一种分法，原始张数补上它丢掉的信息。
-  for (let rank = 0; rank < RANK_COUNT; rank += 1)
-    out[at + 6 + strengthOf(rank, levelIndex)] = model.counts[rank] / 4;
-  out[at + 24] = model.wilds / 2;
 }
 
 function fillCross(
