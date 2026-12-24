@@ -154,6 +154,21 @@ export function seatFeatures(
   return features;
 }
 
+/** 线性模型的倾向：系数按 [类][证据] 排列。 */
+export function linearTilts(
+  features: Float64Array,
+  coefficients: Float64Array,
+): Float64Array {
+  const tilts = new Float64Array(KINDS * CLASS_COUNT);
+  for (let rank = 0; rank < KINDS; rank += 1)
+    for (let group = 0; group < CLASS_COUNT; group += 1)
+      for (let index = 0; index < FEATURE_COUNT; index += 1)
+        tilts[rank * CLASS_COUNT + group] +=
+          features[rank * FEATURE_COUNT + index] *
+          coefficients[group * FEATURE_COUNT + index];
+  return tilts;
+}
+
 const FACTORIAL = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
 const MOST_ROUNDS = 25;
 /** 单步最多把因子放大或缩小 e² 倍，防止起步时越过头。 */
@@ -172,28 +187,27 @@ export class Allocation {
   constructor(
     readonly unseen: Uint8Array,
     readonly hands: readonly number[],
-    features: readonly Float64Array[],
-    coefficients: Float64Array,
+    /** 各家的倾向：[点数 * 类数 + 类]，类为持有 1、2、… 张，最后一类含更多张。 */
+    tilts: readonly ArrayLike<number>[],
     trust = 1,
   ) {
+    const classes = tilts[0].length / KINDS;
     const base = hands.map((_, seat) => {
       const weight = new Float64Array(KINDS * COPIES);
       for (let rank = 0; rank < KINDS; rank += 1) {
-        const at = rank * FEATURE_COUNT;
-        const tilt = [0, 0, 0, 0];
-        for (let group = 0; group < CLASS_COUNT; group += 1) {
-          let sum = 0;
-          for (let index = 0; index < FEATURE_COUNT; index += 1)
-            sum +=
-              features[seat][at + index] *
-              coefficients[group * FEATURE_COUNT + index];
-          tilt[group] = Math.exp(trust * sum);
-        }
-        weight[rank * COPIES] = 1;
+        const at = rank * classes;
         const most = Math.min(unseen[rank], hands[seat]);
+        // 减去最大值再取指数，倾向再大也不会溢出。
+        const lean = (count: number) =>
+          count === 0
+            ? 0
+            : trust * tilts[seat][at + Math.min(count, classes) - 1];
+        let top = 0;
         for (let count = 1; count <= most; count += 1)
+          top = Math.max(top, lean(count));
+        for (let count = 0; count <= most; count += 1)
           weight[rank * COPIES + count] =
-            tilt[classOf(count)] / FACTORIAL[count];
+            Math.exp(lean(count) - top) / FACTORIAL[count];
       }
       return weight;
     });

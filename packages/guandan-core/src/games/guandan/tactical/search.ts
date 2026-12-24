@@ -21,11 +21,18 @@ import {
   type SplitHand,
 } from "./playout";
 import type { TacticalParameters } from "./parameters";
-import { TURN_ORDER, type Play, type PublicMemory } from "./public-memory";
+import {
+  observe,
+  TURN_ORDER,
+  type Play,
+  type PublicMemory,
+} from "./public-memory";
 import { quickSplit } from "./quick-split";
 import { VALUE_FEATURE_COUNT, ValueFeatures } from "./value-features";
 import { ValueNet } from "./value-net";
 import { VALUE_WEIGHTS } from "./value-weights";
+import { SeatRecord, WORLD_WEIGHT_FEATURES } from "./world-weight";
+import { WORLD_WEIGHTS } from "./world-weights";
 import {
   fillWorldCross,
   fillWorldHand,
@@ -83,8 +90,13 @@ export function searchOptions(
   const starts = simulated
     ? options.map((option) => startAfter(option, context))
     : [];
+  const assume = () => deal().map((hand) => quickSplit(hand, levelIndex));
+  const assumed =
+    settings.draftWorlds > settings.worlds
+      ? selectWorlds(assume, seats, context, settings, dice)
+      : undefined;
   for (let world = 0; world < settings.worlds; world += 1) {
-    const others = deal().map((hand) => quickSplit(hand, levelIndex));
+    const others = assumed?.[world] ?? assume();
     // 各候选用同一副假设的牌和同一串随机数，差异只来自出法本身。
     const seed = Math.floor(dice.next() * 4294967296);
     valuer?.enter(others);
@@ -106,6 +118,66 @@ export function searchOptions(
     }
   }
   return totals;
+}
+
+let sharedScorer: ValueNet | undefined;
+
+/**
+ * 重要性重抽：多抽几副牌面，按“整手牌与该家的出牌记录是否相符”加权，
+ * 再等距重抽出需要的副数；可信度高的牌面可能重复出现。
+ */
+export function selectWorlds(
+  assume: () => readonly SplitHand[],
+  seats: readonly Seat[],
+  {
+    self,
+    remaining,
+    publicActions,
+    level,
+    levelIndex,
+  }: Pick<
+    SearchContext,
+    "self" | "remaining" | "publicActions" | "level" | "levelIndex"
+  >,
+  {
+    worlds,
+    draftWorlds,
+    draftTrust,
+  }: Pick<TacticalParameters, "worlds" | "draftWorlds" | "draftTrust">,
+  dice: Dice,
+): readonly (readonly SplitHand[])[] {
+  sharedScorer ??= new ValueNet(WORLD_WEIGHTS, WORLD_WEIGHT_FEATURES);
+  const scorer = sharedScorer;
+  const seen = observe(publicActions, remaining, level, levelIndex);
+  const records = seats.map(
+    (seat) => new SeatRecord(seat, self, remaining, seen),
+  );
+  const input = new Float32Array(WORLD_WEIGHT_FEATURES);
+  const sum = new Float32Array(scorer.width);
+  const drafts = Array.from({ length: draftWorlds }, assume);
+  const scores = drafts.map((hands) =>
+    hands.reduce((total, hand, seat) => {
+      if (hand.cards === 0) return total;
+      input.fill(0);
+      records[seat].fill(input, 0, hand);
+      sum.fill(0);
+      scorer.accumulate(input, 0, sum);
+      return total + scorer.estimate(sum) / 4;
+    }, 0),
+  );
+  const top = Math.max(...scores);
+  const weights = scores.map((score) => Math.exp(draftTrust * (score - top)));
+  const step = weights.reduce((total, weight) => total + weight, 0) / worlds;
+  const chosen: (readonly SplitHand[])[] = [];
+  let reached = 0;
+  let mark = dice.next() * step;
+  weights.forEach((weight, index) => {
+    reached += weight;
+    for (; mark < reached && chosen.length < worlds; mark += step)
+      chosen.push(drafts[index]);
+  });
+  while (chosen.length < worlds) chosen.push(drafts[drafts.length - 1]);
+  return chosen;
 }
 
 /** 用终局估值评价“候选 × 假设的手牌”；两部分各自只算一次。 */

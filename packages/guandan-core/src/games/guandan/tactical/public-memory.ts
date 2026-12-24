@@ -18,6 +18,7 @@ import {
 import type { PatternType } from "../patterns";
 import {
   Allocation,
+  linearTilts,
   oddsToBeat,
   oddsToBomb,
   SeatOdds,
@@ -30,7 +31,11 @@ import {
   type FlushWindow,
   type ObservedAction,
 } from "./inference";
-import { FLUSH_CALIBRATION, INFERENCE_WEIGHTS } from "./inference-weights";
+import { gatherEvidence } from "./inference-evidence";
+import { InferenceNet } from "./inference-net";
+import { FLUSH_CALIBRATION } from "./inference-weights";
+
+let sharedNet: InferenceNet | undefined;
 
 export interface Play {
   readonly type: PatternType;
@@ -185,6 +190,7 @@ export class PublicMemory {
   /** 各家在对方持牌时过掉的牌型 → 其中最小的比较值。 */
   private readonly passes = new Map<string, number>();
   private readonly publicActions: readonly PublicActionProjection[];
+  private readonly selfHand: readonly Card[];
   private readonly refined = new Map<number, number>();
   private readonly odds = new Map<Seat, SeatOdds>();
   private joint?: Allocation;
@@ -200,10 +206,13 @@ export class PublicMemory {
     private readonly trust = 0,
     /** 是否也用推断修正 beats、bombs；否则只供抽样使用。 */
     private readonly refining = false,
-    private readonly weights: Float64Array = INFERENCE_WEIGHTS,
+    /** 倾向的来源：默认为训练好的网络；离线对照时可换成线性系数。 */
+    private readonly model: Float64Array | InferenceNet = (sharedNet ??=
+      new InferenceNet()),
     private readonly calibration: FlushCalibration = FLUSH_CALIBRATION,
   ) {
     this.publicActions = publicActions;
+    this.selfHand = selfHand;
     const unseen = fullDeck(level);
     const seen = createHandModel(
       [
@@ -283,21 +292,32 @@ export class PublicMemory {
       this.level,
       this.levelIndex,
     );
-    this.joint = new Allocation(
-      unseenKinds(this.unseen),
-      hands,
-      others.map((seat) =>
-        seatFeatures(
-          seat,
-          PARTNER[seat],
-          this.remaining,
-          observed,
-          this.levelIndex,
-        ),
-      ),
-      this.weights,
-      this.trust,
-    );
+    const { model, remaining, levelIndex } = this;
+    const unseen = unseenKinds(this.unseen);
+    const tilts =
+      model instanceof InferenceNet
+        ? gatherEvidence({
+            self: this.self,
+            seats: others,
+            remaining,
+            actions: observed,
+            unseen,
+            own: createHandModel(this.selfHand, this.level),
+            levelIndex,
+          }).map((evidence) => model.tilts(evidence))
+        : others.map((seat) =>
+            linearTilts(
+              seatFeatures(
+                seat,
+                PARTNER[seat],
+                remaining,
+                observed,
+                levelIndex,
+              ),
+              model,
+            ),
+          );
+    this.joint = new Allocation(unseen, hands, tilts, this.trust);
     return this.joint;
   }
 

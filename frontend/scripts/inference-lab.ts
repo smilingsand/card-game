@@ -17,6 +17,7 @@ import { projectPublicActions, type Seat, type TableGame } from "@card-game/guan
 import { generateCandidates } from "../../packages/guandan-core/src/games/guandan/tactical/candidates";
 import {
   Allocation,
+  linearTilts,
   CLASS_COUNT,
   classOf,
   FEATURE_COUNT,
@@ -160,8 +161,9 @@ function fit(): void {
         const joint = new Allocation(
           point.kinds,
           point.hands,
-          point.features as unknown as Float64Array[],
-          weights
+          point.features.map((features) =>
+            linearTilts(features as unknown as Float64Array, weights)
+          )
         );
         for (let seat = 0; seat < 3; seat += 1)
           for (let rank = 0; rank < KINDS; rank += 1) {

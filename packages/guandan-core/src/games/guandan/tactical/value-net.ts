@@ -9,7 +9,7 @@ const ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /** 权重按 16 位整数存成 base64（小端），再乘以各自的比例。 */
-function decode(text: string, scale: number): Float32Array {
+export function decode(text: string, scale: number): Float32Array {
   const values = new Float32Array(Math.floor((text.length * 6) / 16));
   let bits = 0;
   let held = 0;
