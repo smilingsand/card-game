@@ -83,7 +83,10 @@ export function fillSplit(
     else if (type <= FULL) out[offset + 32 + strength - 2] += 1;
     else
       out[
-        offset + 46 + (type - 4) * 3 + (strength < 9 ? 0 : strength < 12 ? 1 : 2)
+        offset +
+          46 +
+          (type - 4) * 3 +
+          (strength < 9 ? 0 : strength < 12 ? 1 : 2)
       ] += 1;
   }
   for (const bomb of hand.bombs) {

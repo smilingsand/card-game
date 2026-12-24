@@ -178,11 +178,7 @@ class WorldValuer {
     });
   }
 
-  estimate(
-    index: number,
-    outcome: PlayoutOutcome,
-    headBonus: number,
-  ): number {
+  estimate(index: number, outcome: PlayoutOutcome, headBonus: number): number {
     const { sum, theirs, pair } = this;
     const mine = this.mine[index];
     for (let unit = 0; unit < sum.length; unit += 1)

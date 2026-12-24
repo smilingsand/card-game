@@ -121,8 +121,7 @@ export class ValueFeatures {
             );
         }
         const active =
-          left.filter((count) => count > 0).length -
-          (left[holder] > 0 ? 1 : 0);
+          left.filter((count) => count > 0).length - (left[holder] > 0 ? 1 : 0);
         if (passes >= active) play = undefined;
         continue;
       }
@@ -278,7 +277,9 @@ export class ValueFeatures {
       else if (type <= 3) out[triples + (type - 2) * 14 + strength - 2] += 1;
       else
         out[
-          runs + (type - 4) * 4 + (strength < 8 ? 0 : strength < 11 ? 1 : strength < 13 ? 2 : 3)
+          runs +
+            (type - 4) * 4 +
+            (strength < 8 ? 0 : strength < 11 ? 1 : strength < 13 ? 2 : 3)
         ] += 1;
     }
     this.put(normal / 8);

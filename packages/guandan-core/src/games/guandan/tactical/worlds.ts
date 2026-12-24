@@ -77,12 +77,19 @@ function resample(
   );
   const input = new Float32Array(WORLD_WEIGHT_FEATURES);
   const sum = new Float32Array(scorer.width);
+  const bases = records.map((record) => {
+    const base = new Float32Array(scorer.width);
+    input.fill(0);
+    record.fillContext(input, 0);
+    scorer.accumulate(input, 0, base);
+    return base;
+  });
   const scores = drafts.map(({ splits }) =>
     splits.reduce((total, hand, seat) => {
       if (hand.cards === 0) return total;
       input.fill(0);
       records[seat].fill(input, 0, hand);
-      sum.fill(0);
+      sum.set(bases[seat]);
       scorer.accumulate(input, 0, sum);
       return total + scorer.outputs(sum)[0];
     }, 0),
