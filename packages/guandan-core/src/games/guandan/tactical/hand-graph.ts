@@ -133,7 +133,8 @@ export class HandGraph {
       (left, right) => left.type - right.type || left.power - right.power,
     );
     this.root = this.node(radix - 1, hand.size);
-    if (planner && hand.size > SMALL_HAND) this.markWasteful(hand, planner, strict);
+    if (planner && hand.size > SMALL_HAND)
+      this.markWasteful(hand, planner, strict);
   }
 
   /**
@@ -151,9 +152,7 @@ export class HandGraph {
       let wasteful = wasteOf.get(move.delta);
       if (wasteful === undefined) {
         const extra =
-          planner.cost(this.modelOf(this.root.key - move.delta)) +
-          1 -
-          fewest;
+          planner.cost(this.modelOf(this.root.key - move.delta)) + 1 - fewest;
         wasteful = extra > (move.type === BOMB && !strict ? 1.5 : 0.5);
         wasteOf.set(move.delta, wasteful);
       }
@@ -224,7 +223,12 @@ export class HandGraph {
       const move = this.moves[index];
       if ((bits & move.need) !== move.need || (bits & move.forbid) !== 0)
         continue;
-      if (!everything && move.wasteful && node.cards > SMALL_HAND && move.size < node.cards)
+      if (
+        !everything &&
+        move.wasteful &&
+        node.cards > SMALL_HAND &&
+        move.size < node.cards
+      )
         continue;
       while (type < move.type) {
         type += 1;

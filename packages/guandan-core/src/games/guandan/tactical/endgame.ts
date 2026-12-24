@@ -8,11 +8,7 @@
  */
 import { EndgameSolver, type SolverState } from "./endgame-solver";
 import { HandGraph, powerOf, typeCode } from "./hand-graph";
-import {
-  RANK_COUNT,
-  strengthOf,
-  type HandModel,
-} from "./hand-model";
+import { RANK_COUNT, strengthOf, type HandModel } from "./hand-model";
 import { HandPlanner, uniformGroupCosts } from "./hand-planner";
 import type { TacticalParameters } from "./parameters";
 import { Dice } from "./playout";

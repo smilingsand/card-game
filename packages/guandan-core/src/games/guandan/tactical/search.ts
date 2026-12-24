@@ -251,7 +251,11 @@ export function unseenCards(unseen: HandModel): Uint8Array {
 export const rankOfCode = (code: number): number =>
   code < WILD ? code % 13 : code === WILD ? -1 : code - WILD + 12;
 
-export function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
+export function dealHand(
+  deck: Uint8Array,
+  from: number,
+  count: number,
+): HandModel {
   const hand: HandModel = {
     counts: new Uint8Array(RANK_COUNT),
     suits: new Uint8Array(52),

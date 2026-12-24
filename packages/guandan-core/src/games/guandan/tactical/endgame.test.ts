@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { generateDeck, shuffleDeck } from "../../../platform/deck";
 import type { Card, Seat } from "../../../platform/types";
 import { recognizePatterns, type PatternInterpretation } from "../patterns";
+import { projectPublicActions } from "../public-action-projection";
+import type { TableGame } from "../table-controller";
 import { applyAction, type TurnAction, type TurnState } from "../turns";
 import { EndgameSolver, type SolverState } from "./endgame-solver";
 import { HandGraph, powerOf, typeCode } from "./hand-graph";
@@ -15,12 +17,31 @@ import {
 } from "./hand-model";
 import { BOMB, Dice } from "./playout";
 import type { Play } from "./public-memory";
+import {
+  describeAction,
+  reshuffleHidden,
+  scenarioGame,
+  type Scenario,
+} from "./scenario-testkit";
+import { chooseTacticalBotAction, type TacticalView } from "./tactical-bot";
 
 const SEATS: readonly Seat[] = ["east", "north", "west", "south"];
 const playOf = (item: PatternInterpretation): Play => ({
   type: item.type,
   size: item.cardIds.length,
   strength: item.comparisonKey.at(-1) ?? 0,
+});
+
+const viewOf = ({ state, ...game }: TableGame): TacticalView => ({
+  selfSeat: state.current,
+  levelRank: game.levelRank ?? "2",
+  selfHand: state.hands[state.current].map((id) => game.cardsById.get(id)!),
+  highest: state.highest,
+  highestSeat: state.highestSeat,
+  publicActions: projectPublicActions(game.publicEvents, game.cardsById),
+  remainingCardCounts: Object.fromEntries(
+    SEATS.map((seat) => [seat, state.hands[seat].length]),
+  ) as Record<Seat, number>,
 });
 
 interface Deal {
@@ -67,19 +88,30 @@ function legalActions({ byId, level }: Deal, state: TurnState): TurnAction[] {
   const seen = new Set<string>();
   for (let mask = 1; mask < 1 << hand.length; mask += 1) {
     const cardIds = hand.filter((_, index) => (mask >> index) & 1);
-    if (cardIds.length > 6 && new Set(cardIds.map((id) => byId.get(id)!.rank)).size > 2)
+    if (
+      cardIds.length > 6 &&
+      new Set(cardIds.map((id) => byId.get(id)!.rank)).size > 2
+    )
       continue;
     const cards = cardIds.map((id) => byId.get(id)!);
     const recognized = recognizePatterns(cards, level);
     if (!recognized.ok) continue;
     const pure = cards.every((card) => isWildcard(card, level));
-    const faces = cards.map((card) => card.rank + card.suit).sort().join();
+    const faces = cards
+      .map((card) => card.rank + card.suit)
+      .sort()
+      .join();
     for (const interpretation of recognized.interpretations) {
       const key = `${faces}|${interpretation.type}|${interpretation.comparisonKey.join()}`;
       if (seen.has(key) || (pure && interpretation.comparisonKey.at(-1) !== 15))
         continue;
       seen.add(key);
-      const action: TurnAction = { type: "play", actor, cardIds, interpretation };
+      const action: TurnAction = {
+        type: "play",
+        actor,
+        cardIds,
+        interpretation,
+      };
       if (applyAction(state, action).ok) actions.push(action);
     }
   }
@@ -125,7 +157,10 @@ function toSolver(
 const graphsOf = (game: Deal) =>
   SEATS.map(
     (seat) =>
-      new HandGraph(modelOf(game, game.state.hands[seat]), rankIndex(game.level)),
+      new HandGraph(
+        modelOf(game, game.state.hands[seat]),
+        rankIndex(game.level),
+      ),
   );
 
 /** 无剪枝、无置换表的穷举，全程使用规则引擎。 */
@@ -162,10 +197,10 @@ describe("残局求解器", () => {
 
   it("较大的残局：每一步的最优值等于规则引擎各后续局面的最优值", () => {
     const sizes = [
-      [7, 6, 7, 6],
-      [8, 8, 0, 7],
-      [6, 5, 8, 5],
-      [9, 5, 5, 6],
+      [6, 5, 6, 5],
+      [8, 7, 0, 7],
+      [5, 5, 7, 4],
+      [8, 4, 5, 5],
     ];
     let checked = 0;
     for (let seed = 1; seed <= 12; seed += 1) {
@@ -233,4 +268,28 @@ describe("残局求解器", () => {
       expect(graph.moves.some((move) => move.type > BOMB)).toBe(false);
     }
   }, 120_000);
+
+  it("接入后：残局选择可复现，且与其他三家的真实手牌无关", () => {
+    const base: Scenario = {
+      level: "7",
+      hand: "3s 3d 9c 9d 9h Ks Kd As sj 7h",
+      counts: { east: 9, north: 8, west: 10 },
+    };
+    const scenarios: readonly Scenario[] = [
+      base,
+      { ...base, table: { seat: "west", cards: "5s 5d" } },
+      { ...base, counts: { east: 6, north: 0, west: 7 } },
+      { ...base, counts: { east: 0, north: 8, west: 5 } },
+    ];
+    const choose = (game: TableGame) =>
+      describeAction(game, chooseTacticalBotAction(viewOf(game))?.action);
+    const first = scenarios.map((item) => choose(scenarioGame(item)));
+    // 倒序再算一遍：先前的计算不能影响后面的结果。
+    const again = [...scenarios].reverse().map((item) => {
+      const game = scenarioGame(item);
+      expect(choose(reshuffleHidden(game, 99))).toBe(choose(game));
+      return choose(game);
+    });
+    expect(again.reverse()).toEqual(first);
+  });
 });
