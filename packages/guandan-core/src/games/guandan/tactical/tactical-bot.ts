@@ -85,6 +85,7 @@ function analyse(view: TacticalView, parameters: TacticalParameters) {
     levelIndex,
     view.selfSeat,
     parameters.inferenceTrust,
+    parameters.inferenceInFormula > 0,
   );
   const evaluator = new TacticalEvaluator(
     {

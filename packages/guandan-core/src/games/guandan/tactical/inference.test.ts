@@ -42,6 +42,7 @@ function setUp(scenario: Scenario, trust: number) {
     levelIndex,
     self,
     trust,
+    true,
   );
   return { game, self, level, levelIndex, remaining, actions, cards, memory };
 }

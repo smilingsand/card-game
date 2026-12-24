@@ -257,6 +257,7 @@ function measure(): void {
       levelIndex,
       self,
       Number(options.trust ?? 1),
+      true,
       custom,
       calibration
     );

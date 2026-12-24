@@ -195,6 +195,8 @@ export class PublicMemory {
     private readonly self?: Seat,
     /** 对推断的相信程度：0 为均匀假设，1 为完全按拟合的倾向。 */
     private readonly trust = 0,
+    /** 是否也用推断修正 beats、bombs；否则只供抽样使用。 */
+    private readonly refining = false,
     private readonly weights: Float64Array = INFERENCE_WEIGHTS,
     private readonly calibration: FlushCalibration = FLUSH_CALIBRATION,
   ) {
@@ -247,7 +249,7 @@ export class PublicMemory {
 
   /** 过牌是否已计入推断；连续牌型没有计入，仍要另打折扣。 */
   explainsPass(play: Play): boolean {
-    return slotOf(play) >= 0 && this.allocation() !== undefined;
+    return this.refining && slotOf(play) >= 0 && this.allocation() !== undefined;
   }
 
   /** 该家是否曾对同牌型、不更大的牌选择过牌。 */
@@ -335,7 +337,7 @@ export class PublicMemory {
     uniform: number,
     kind: "beat" | "bomb",
   ): number {
-    if (uniform <= 0 || uniform >= 1) return uniform;
+    if (!this.refining || uniform <= 0 || uniform >= 1) return uniform;
     const odds = this.oddsOf(seat);
     if (!odds) return uniform;
     // 压普通牌型的炸弹不分大小，共用一个结果。

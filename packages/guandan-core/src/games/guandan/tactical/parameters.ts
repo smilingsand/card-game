@@ -54,16 +54,16 @@ export interface TacticalParameters {
 
   /** 有更大的牌时愿意压的程度，以及愿意用炸弹的程度（平时 / 我快走完时）。 */
   readonly foeWill: number;
-  /** 牌越小对手越愿意压：点数为 0 时比 foeWill 高出多少。 */
-  readonly foeEager: number;
   readonly mateWill: number;
   readonly mateOvertake: number;
   readonly bombWill: number;
   readonly bombWillNear: number;
   /** 某家曾对同牌型、不更大的牌过牌时，对“他压不住”的相信程度。 */
   readonly passTrust: number;
-  /** 由出牌推断手牌的相信程度：0 为各家均匀随机，1 为按拟合的倾向。 */
+  /** 由出牌推断手牌的相信程度，用于抽样：0 为各家均匀随机，1 为按拟合的倾向。 */
   readonly inferenceTrust: number;
+  /** 1 表示评估公式的概率也用推断修正；离线对战没有提升，默认不用。 */
+  readonly inferenceInFormula: number;
 
   /** 抽样推演：假设多少副隐藏手牌；0 表示不推演。 */
   readonly worlds: number;
@@ -114,13 +114,13 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   nearCards: 18.1,
   contested: 0.191,
   foeWill: 0.363,
-  foeEager: 0,
   mateWill: 0.375,
   mateOvertake: 0.201,
   bombWill: 0.136,
   bombWillNear: 0.809,
   passTrust: 0.207,
   inferenceTrust: 0,
+  inferenceInFormula: 0,
   worlds: 0,
   priorWeight: 2,
   headBonus: 1,
