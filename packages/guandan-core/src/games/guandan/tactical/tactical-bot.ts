@@ -32,7 +32,7 @@ export interface TacticalDecision {
   readonly score: number;
 }
 
-const playOf = (highest: PatternInterpretation): Play => ({
+export const playOf = (highest: PatternInterpretation): Play => ({
   type: highest.type,
   size: highest.cardIds.length,
   strength: highest.comparisonKey.at(-1) ?? 0,
@@ -66,8 +66,8 @@ interface Option {
   readonly candidate?: Candidate;
 }
 
-/** 公开信息和自己的手牌整理成评估所需的形式，并给每种合理出法打分。 */
-function analyse(view: TacticalView, parameters: TacticalParameters) {
+/** 公开信息和自己的手牌整理成评估所需的形式。 */
+export function prepare(view: TacticalView, parameters: TacticalParameters) {
   const level = view.levelRank;
   const levelIndex = rankIndex(level);
   // 先排成固定顺序，手牌的排列方式不影响选择。
@@ -76,7 +76,6 @@ function analyse(view: TacticalView, parameters: TacticalParameters) {
   );
   const hand = createHandModel(cards, level);
   const current = view.highest && playOf(view.highest);
-  const candidates = generateCandidates(cards, hand, level, current);
   const memory = new PublicMemory(
     cards,
     view.publicActions ?? [],
@@ -98,6 +97,15 @@ function analyse(view: TacticalView, parameters: TacticalParameters) {
     levelIndex,
     parameters,
   );
+  return { cards, hand, current, memory, evaluator, levelIndex };
+}
+
+/** 给每种合理出法打分，从高到低排列。 */
+function analyse(view: TacticalView, parameters: TacticalParameters) {
+  const level = view.levelRank;
+  const situation = prepare(view, parameters);
+  const { cards, hand, current, evaluator } = situation;
+  const candidates = generateCandidates(cards, hand, level, current);
   // 队友持牌时不用炸弹抢，能就此走完的情况除外。
   const options: Option[] = candidates
     .filter(
@@ -117,7 +125,7 @@ function analyse(view: TacticalView, parameters: TacticalParameters) {
   // 同分时过牌优先，所以排在最前（排序稳定）。
   if (current) options.unshift({ score: evaluator.scorePass(hand) });
   options.sort((left, right) => right.score - left.score);
-  return { cards, current, memory, evaluator, levelIndex, options };
+  return { ...situation, options };
 }
 
 const build = (option: Option, view: TacticalView): TurnAction | undefined =>
@@ -125,14 +133,14 @@ const build = (option: Option, view: TacticalView): TurnAction | undefined =>
     ? toAction(option.candidate, view)
     : { type: "pass", actor: view.selfSeat };
 
-/** 只用评估公式：所有合理出法（含过牌）按得分从高到低排列。 */
-export function rankTacticalActions(
+/** 依次交给规则层识别，取前 limit 个成立的。 */
+function decide(
+  options: readonly Option[],
   view: TacticalView,
-  parameters: TacticalParameters = DEFAULT_PARAMETERS,
-  limit = Number.POSITIVE_INFINITY,
+  limit: number,
 ): readonly TacticalDecision[] {
   const ranked: TacticalDecision[] = [];
-  for (const option of analyse(view, parameters).options) {
+  for (const option of options) {
     if (ranked.length >= limit) break;
     const action = build(option, view);
     if (action) ranked.push({ action, score: option.score });
@@ -140,59 +148,79 @@ export function rankTacticalActions(
   return ranked;
 }
 
-/** 进入推演的候选数；其余候选的评估得分已明显落后。 */
+/** 只用评估公式：所有合理出法（含过牌）按得分从高到低排列。 */
+export function rankTacticalActions(
+  view: TacticalView,
+  parameters: TacticalParameters = DEFAULT_PARAMETERS,
+  limit = Number.POSITIVE_INFINITY,
+): readonly TacticalDecision[] {
+  return decide(analyse(view, parameters).options, view, limit);
+}
+
+/** 进入深入比较的候选数；其余候选的评估得分已明显落后。 */
 const SEARCH_WIDTH = 8;
-/** 评估得分超过它，说明已确认必胜或能一手走完，不需要推演。 */
+/** 评估得分超过它，说明已确认必胜或能一手走完，不需要深入比较。 */
 const DECIDED = 10;
+
+/** 在评估公式的前几名里，再用抽样推演深入比较，从高到低排列。 */
+function refine(
+  view: TacticalView,
+  parameters: TacticalParameters,
+): readonly Option[] {
+  const situation = analyse(view, parameters);
+  const { cards, current, memory, evaluator, levelIndex, options } = situation;
+  const shortlist = options.slice(0, SEARCH_WIDTH);
+  const pass = options.find((option) => !option.candidate);
+  if (pass && !shortlist.includes(pass)) shortlist.push(pass);
+  if (
+    parameters.worlds <= 0 ||
+    shortlist.length < 2 ||
+    shortlist[0].score >= DECIDED
+  )
+    return options;
+  const searched = shortlist.map(({ candidate, score }) => {
+    const used = new Set(candidate?.cards);
+    return {
+      play: candidate,
+      after: createHandModel(
+        cards.filter((card) => !used.has(card)),
+        view.levelRank,
+      ),
+      prior: score,
+    };
+  });
+  const totals = searchOptions(
+    searched,
+    {
+      self: view.selfSeat,
+      level: view.levelRank,
+      levelIndex,
+      remaining: view.remainingCardCounts,
+      current,
+      holder: view.highestSeat,
+      publicActions: view.publicActions ?? [],
+      memory,
+      evaluator,
+    },
+    parameters,
+  );
+  return shortlist
+    .map((option, index) => ({ ...option, score: totals[index] }))
+    .sort((left, right) => right.score - left.score);
+}
+
+/** 按最终打法从高到低排列；深入比较时只含进入比较的几种。 */
+export function rankTacticalDecisions(
+  view: TacticalView,
+  parameters: TacticalParameters = DEFAULT_PARAMETERS,
+  limit = Number.POSITIVE_INFINITY,
+): readonly TacticalDecision[] {
+  return decide(refine(view, parameters), view, limit);
+}
 
 export function chooseTacticalBotAction(
   view: TacticalView,
   parameters: TacticalParameters = DEFAULT_PARAMETERS,
 ): TacticalDecision | undefined {
-  const { cards, current, memory, evaluator, levelIndex, options } = analyse(
-    view,
-    parameters,
-  );
-  const shortlist = options.slice(0, SEARCH_WIDTH);
-  const pass = options.find((option) => !option.candidate);
-  if (pass && !shortlist.includes(pass)) shortlist.push(pass);
-  let ranked: readonly Option[] = options;
-  if (
-    parameters.worlds > 0 &&
-    shortlist.length > 1 &&
-    shortlist[0].score < DECIDED
-  ) {
-    const scores = searchOptions(
-      shortlist.map(({ candidate, score }) => {
-        const used = new Set(candidate?.cards);
-        return {
-          play: candidate,
-          after: createHandModel(
-            cards.filter((card) => !used.has(card)),
-            view.levelRank,
-          ),
-          prior: score,
-        };
-      }),
-      {
-        self: view.selfSeat,
-        remaining: view.remainingCardCounts,
-        current,
-        holder: view.highestSeat,
-        publicActions: view.publicActions ?? [],
-        memory,
-        planner: evaluator.planner,
-        levelIndex,
-      },
-      parameters,
-    );
-    ranked = shortlist
-      .map((option, index) => ({ ...option, score: scores[index] }))
-      .sort((left, right) => right.score - left.score);
-  }
-  for (const option of ranked) {
-    const action = build(option, view);
-    if (action) return { action, score: option.score };
-  }
-  return undefined;
+  return rankTacticalDecisions(view, parameters, 1)[0];
 }

@@ -244,6 +244,8 @@ function measure(): void {
       score.sum[index] += chance;
     });
   };
+  /** 每格 = 某家持有某点数的张数；对数损失越低，推断对真实手牌越有把握。 */
+  const likelihood = { cells: 0, hands: 0, loss: [0, 0] };
   /** 供同花顺概率的校正：[推断的对数几率, 阶段, 是否真有]。 */
   const flushSamples: [number, number, number][] = [];
   eachPoint((game) => {
@@ -261,6 +263,26 @@ function measure(): void {
       custom,
       calibration
     );
+    // 系数全为 0 就是均匀随机的联合分配。
+    const flatWeights = new Float64Array(CLASS_COUNT * FEATURE_COUNT);
+    const flat = new PublicMemory(
+      cards, actions, remaining, level, levelIndex, self, 1, true, flatWeights
+    );
+    const joints = [flat, inferred].map((memory) => memory.allocation()!);
+    others.forEach((seat, index) => {
+      if (remaining[seat] === 0) return;
+      const truth = unseenKinds(createHandModel(handOf(game, seat), level));
+      const kinds = unseenKinds(plain.unseen);
+      kinds.forEach((copies, rank) => {
+        if (copies === 0) return;
+        likelihood.cells += 1;
+        joints.forEach((joint, which) => {
+          const share = joint.shares[index][rank * 9 + truth[rank]];
+          likelihood.loss[which] -= Math.log(Math.max(1e-9, share));
+        });
+      });
+      likelihood.hands += 1;
+    });
     const plays = new Map<string, Play>();
     for (const play of generateCandidates(cards, createHandModel(cards, level), level))
       if (!/bomb|flush|jokers/.test(play.type)) plays.set(`${play.type}:${play.strength}`, play);
@@ -306,6 +328,11 @@ function measure(): void {
       }
     }
   });
+  const [flat, sharp] = likelihood.loss;
+  console.log(
+    `真实手牌的对数损失：每格 均匀 ${(flat / likelihood.cells).toFixed(4)}，推断 ${(sharp / likelihood.cells).toFixed(4)}；` +
+      `每家每手的对数似然提升 ${((flat - sharp) / likelihood.hands).toFixed(2)}（${likelihood.hands} 手）`
+  );
   reportSamples();
   if (options.calibrate) console.log("同花顺校正", calibrate(flushSamples));
   console.log(`事件 | 次数 | 实际 | ${VARIANTS.join(" / ")}：平均预测；对数损失；Brier`);

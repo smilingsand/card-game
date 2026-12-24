@@ -155,7 +155,9 @@ export function seatFeatures(
 }
 
 const FACTORIAL = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
-const MOST_ROUNDS = 12;
+const MOST_ROUNDS = 25;
+/** 单步最多把因子放大或缩小 e² 倍，防止起步时越过头。 */
+const MOST_STEP = 2;
 const CLOSE_ENOUGH = 0.01;
 
 /**
@@ -195,30 +197,42 @@ export class Allocation {
       }
       return weight;
     });
-    const total = hands.reduce((sum, count) => sum + count, 0);
-    const factor = hands.map((count) => Math.max(count, 1e-9) / total);
     this.weights = hands.map(() => new Float64Array(KINDS * COPIES));
     this.shares = hands.map(() => new Float64Array(KINDS * COPIES));
-    // 交替调整各家的因子，使预期张数等于实际剩牌。
+    // 牛顿法调整各家的因子，使预期张数等于实际剩牌。三家之和固定，只需调两家。
+    const total = hands.reduce((sum, count) => sum + count, 0);
+    const factor = hands.map((count) => Math.max(count, 1e-9) / total);
+    const [one, two] = [0, 1, 2]
+      .filter((seat) => hands[seat] > 0)
+      .sort((left, right) => hands[left] - hands[right]);
     for (let round = 0; round < MOST_ROUNDS; round += 1) {
-      const expected = this.combine(base, factor);
-      let gap = 0;
-      hands.forEach((count, seat) => {
-        if (count === 0) return;
-        gap = Math.max(gap, Math.abs(expected[seat] - count));
-        const odds = (value: number) =>
-          value / Math.max(total - value, total * 1e-6);
-        factor[seat] *= odds(count) / odds(Math.max(expected[seat], 1e-9));
+      const { expected, spread } = this.combine(base, factor);
+      const gaps = hands.map((count, seat) => count - expected[seat]);
+      if (Math.max(...gaps.map(Math.abs)) < CLOSE_ENOUGH) break;
+      const other = 3 - one - two;
+      const cross = (spread[other] - spread[one] - spread[two]) / 2;
+      const area = spread[one] * spread[two] - cross * cross;
+      const alone = !(area > 1e-9 * spread[one] * spread[two]);
+      const steps = alone
+        ? [gaps[one] / Math.max(spread[one], 1e-9), 0]
+        : [
+            (gaps[one] * spread[two] - gaps[two] * cross) / area,
+            (gaps[two] * spread[one] - gaps[one] * cross) / area,
+          ];
+      [one, two].forEach((seat, index) => {
+        if (seat === undefined) return;
+        const step = Math.max(-MOST_STEP, Math.min(MOST_STEP, steps[index]));
+        factor[seat] *= Math.exp(step);
       });
-      if (gap < CLOSE_ENOUGH) break;
     }
   }
 
   private combine(
     base: readonly Float64Array[],
     factor: readonly number[],
-  ): number[] {
+  ): { readonly expected: number[]; readonly spread: number[] } {
     const expected = [0, 0, 0];
+    const spread = [0, 0, 0];
     this.weights.forEach((weight, seat) => {
       const scale = new Float64Array(COPIES).fill(1);
       for (let count = 1; count < COPIES; count += 1)
@@ -241,13 +255,18 @@ export class Allocation {
           share[at + count] = this.weights[seat][at + count] * rest;
           sum += share[at + count];
         }
+        let mean = 0;
+        let square = 0;
         for (let count = 0; count <= copies; count += 1) {
           share[at + count] /= sum;
-          expected[seat] += count * share[at + count];
+          mean += count * share[at + count];
+          square += count * count * share[at + count];
         }
+        expected[seat] += mean;
+        spread[seat] += square - mean * mean;
       }
     }
-    return expected;
+    return { expected, spread };
   }
 
   /**

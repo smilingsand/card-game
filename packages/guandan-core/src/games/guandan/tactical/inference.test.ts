@@ -74,6 +74,24 @@ describe("由出牌推断手牌", () => {
           );
   });
 
+  it("证据再强，各家预期张数仍等于实际剩牌", () => {
+    for (const counts of [
+      { east: 12, north: 9, west: 15 },
+      { east: 1, north: 20, west: 5 },
+      { east: 0, north: 3, west: 14 },
+      { east: 0, north: 8, west: 0 },
+    ]) {
+      const { memory } = setUp({ ...MIDDLE, counts }, 1);
+      const { shares } = memory.allocation()!;
+      const expected = shares.map((share) =>
+        share.reduce((sum, chance, index) => sum + chance * (index % 9), 0),
+      );
+      [counts.east, counts.north, counts.west].forEach((count, seat) =>
+        expect(expected[seat]).toBeCloseTo(count, 1),
+      );
+    }
+  });
+
   it("抽样的手牌张数正确，合起来恰好是全部未见牌", () => {
     const { memory } = setUp(MIDDLE, 1);
     const kinds = unseenKinds(memory.unseen);
