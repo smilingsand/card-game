@@ -151,7 +151,7 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   simControl: 0.5,
   simSplit: 0.3,
   endgameWorlds: 24,
-  endgameCards: 40,
+  endgameCards: 24,
   endgameNodes: 50000,
   endgamePrior: 0.1,
 };
