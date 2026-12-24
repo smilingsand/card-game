@@ -82,7 +82,7 @@ export function searchOptions(
   );
 }
 
-function startAfter(
+export function startAfter(
   option: SearchOption,
   context: SearchContext,
 ): PlayoutStart {
@@ -137,7 +137,7 @@ function trailingPasses(actions: readonly PublicActionProjection[]): number {
 
 /** 牌的编号：0–51 为 花色 * 13 + 点数，52 逢人配，53 小王，54 大王。 */
 const WILD = 52;
-function unseenCards(unseen: HandModel): Uint8Array {
+export function unseenCards(unseen: HandModel): Uint8Array {
   const cards: number[] = [];
   for (let code = 0; code < 52; code += 1)
     for (let copy = 0; copy < unseen.suits[code]; copy += 1) cards.push(code);
@@ -148,7 +148,7 @@ function unseenCards(unseen: HandModel): Uint8Array {
   return Uint8Array.from(cards);
 }
 
-function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
+export function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
   const hand: HandModel = {
     counts: new Uint8Array(RANK_COUNT),
     suits: new Uint8Array(52),
@@ -166,7 +166,7 @@ function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
   return hand;
 }
 
-function shuffle(deck: Uint8Array, dice: Dice): void {
+export function shuffle(deck: Uint8Array, dice: Dice): void {
   for (let index = deck.length - 1; index > 0; index -= 1) {
     const other = Math.floor(dice.next() * (index + 1));
     const card = deck[index];
@@ -175,7 +175,7 @@ function shuffle(deck: Uint8Array, dice: Dice): void {
   }
 }
 
-function seedOf(
+export function seedOf(
   options: readonly SearchOption[],
   context: SearchContext,
 ): number {

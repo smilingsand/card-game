@@ -1,6 +1,6 @@
 // Shared Guandan core source.
 /**
- * tactical-v1：理牌 → 记牌 → 比较各种出法之后的局面 → 抽样推演 → 选择。
+ * tactical-v1：理牌 → 记牌 → 比较各种出法之后的局面 → 残局精算或抽样推演 → 选择。
  * 输入只含自己的手牌和公开信息；同一局面必得同一选择。
  */
 import type { PatternInterpretation } from "../patterns";
@@ -8,6 +8,7 @@ import { recognizePatterns } from "../patterns";
 import type { BotView } from "../bot-view";
 import type { TurnAction } from "../turns";
 import { generateCandidates, type Candidate } from "./candidates";
+import { isEndgame, solveOptions } from "./endgame";
 import { TacticalEvaluator } from "./evaluation";
 import { changeCard, createHandModel, rankIndex } from "./hand-model";
 import { DEFAULT_PARAMETERS, type TacticalParameters } from "./parameters";
@@ -154,38 +155,46 @@ export function chooseTacticalBotAction(
   const pass = options.find((option) => !option.candidate);
   if (pass && !shortlist.includes(pass)) shortlist.push(pass);
   let ranked: readonly Option[] = options;
-  if (
-    parameters.worlds > 0 &&
-    shortlist.length > 1 &&
-    shortlist[0].score < DECIDED
-  ) {
-    const scores = searchOptions(
-      shortlist.map(({ candidate, score }) => {
-        const used = new Set(candidate?.cards);
-        return {
-          play: candidate,
-          after: createHandModel(
-            cards.filter((card) => !used.has(card)),
-            view.levelRank,
-          ),
-          prior: score,
-        };
-      }),
-      {
-        self: view.selfSeat,
-        remaining: view.remainingCardCounts,
-        current,
-        holder: view.highestSeat,
-        publicActions: view.publicActions ?? [],
-        memory,
-        planner: evaluator.planner,
-        levelIndex,
-      },
-      parameters,
-    );
-    ranked = shortlist
-      .map((option, index) => ({ ...option, score: scores[index] }))
-      .sort((left, right) => right.score - left.score);
+  const undecided = shortlist.length > 1 && shortlist[0].score < DECIDED;
+  const endgame = isEndgame(view.remainingCardCounts, parameters);
+  if (undecided && (endgame || parameters.worlds > 0)) {
+    const inputs = shortlist.map(({ candidate, score }) => {
+      const used = new Set(candidate?.cards);
+      return {
+        play: candidate,
+        after: createHandModel(
+          cards.filter((card) => !used.has(card)),
+          view.levelRank,
+        ),
+        prior: score,
+      };
+    });
+    const context = {
+      self: view.selfSeat,
+      remaining: view.remainingCardCounts,
+      current,
+      holder: view.highestSeat,
+      publicActions: view.publicActions ?? [],
+      memory,
+      planner: evaluator.planner,
+      levelIndex,
+    };
+    const scores =
+      (endgame
+        ? solveOptions(
+            createHandModel(cards, view.levelRank),
+            inputs,
+            context,
+            parameters,
+          )
+        : undefined) ??
+      (parameters.worlds > 0
+        ? searchOptions(inputs, context, parameters)
+        : undefined);
+    if (scores)
+      ranked = shortlist
+        .map((option, index) => ({ ...option, score: scores[index] }))
+        .sort((left, right) => right.score - left.score);
   }
   for (const option of ranked) {
     const action = build(option, view);
