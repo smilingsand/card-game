@@ -96,7 +96,7 @@ export class TacticalEvaluator {
   /** 某家有同牌型更大牌的概率，已计入他此前过牌透露的信息。 */
   private beats(seat: Seat, play: Play): number {
     const chance = this.memory.beats(seat, play);
-    return this.memory.passedOn(seat, play)
+    return this.memory.passedOn(seat, play) && !this.memory.explainsPass(play)
       ? chance * (1 - this.parameters.passTrust)
       : chance;
   }

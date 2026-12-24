@@ -16,6 +16,21 @@ import {
   type LevelRank,
 } from "./hand-model";
 import type { PatternType } from "../patterns";
+import {
+  Allocation,
+  oddsToBeat,
+  oddsToBomb,
+  SeatOdds,
+  seatFeatures,
+  slotOf,
+  unseenKinds,
+  flushWindows,
+  missingFlushChance,
+  type FlushCalibration,
+  type FlushWindow,
+  type ObservedAction,
+} from "./inference";
+import { FLUSH_CALIBRATION, INFERENCE_WEIGHTS } from "./inference-weights";
 
 export interface Play {
   readonly type: PatternType;
@@ -106,6 +121,61 @@ export function atLeast(
   return Math.min(1, Math.max(0, 1 - below));
 }
 
+const LEAST_CHANCE = 1e-6;
+const TYPE_ORDER: readonly PatternType[] = [
+  "single",
+  "pair",
+  "triple",
+  "three-with-pair",
+  "three-consecutive-pairs",
+  "steel-plate",
+  "straight",
+  "normal-bomb",
+  "straight-flush",
+  "four-jokers",
+];
+
+/** 按先后整理公开动作，并标出每次行动时桌面最大的牌。 */
+export function observe(
+  actions: readonly PublicActionProjection[],
+  remaining: Readonly<Record<Seat, number>>,
+  level: LevelRank,
+  levelIndex: number,
+): readonly ObservedAction[] {
+  // 由现在的剩牌倒推，才知道谁在什么时候走完。
+  const left = { ...remaining };
+  for (const action of actions) left[action.actor] += action.cards.length;
+  let current: Play | undefined;
+  let holder: Seat | undefined;
+  let passes = 0;
+  return [...actions]
+    .sort((first, second) => first.sequence - second.sequence)
+    .map((action) => {
+      const seat = action.actor;
+      const before = { seat, current, holder };
+      if (action.type === "pass") {
+        passes += 1;
+        const active = TURN_ORDER.filter(
+          (item) => left[item] > 0 && item !== holder,
+        ).length;
+        if (passes >= active) current = holder = undefined;
+        return before;
+      }
+      left[seat] -= action.cards.length;
+      passes = 0;
+      const play = publicPlay(action, level, levelIndex);
+      if (play) {
+        current = play;
+        holder = seat;
+      }
+      const { counts } = createHandModel(
+        action.cards as readonly Card[],
+        level,
+      );
+      return { ...before, play, counts };
+    });
+}
+
 export class PublicMemory {
   /** 未见牌（不在自己手里、也没打出）的计数。 */
   readonly unseen: HandModel;
@@ -114,6 +184,10 @@ export class PublicMemory {
   private readonly bombCache = new Map<number, number>();
   /** 各家在对方持牌时过掉的牌型 → 其中最小的比较值。 */
   private readonly passes = new Map<string, number>();
+  private readonly publicActions: readonly PublicActionProjection[];
+  private readonly refined = new Map<number, number>();
+  private readonly odds = new Map<Seat, SeatOdds>();
+  private joint?: Allocation;
 
   constructor(
     selfHand: readonly Card[],
@@ -121,7 +195,15 @@ export class PublicMemory {
     private readonly remaining: Readonly<Record<Seat, number>>,
     private readonly level: LevelRank,
     private readonly levelIndex: number,
+    private readonly self?: Seat,
+    /** 对推断的相信程度：0 为均匀假设，1 为完全按拟合的倾向。 */
+    private readonly trust = 0,
+    /** 是否也用推断修正 beats、bombs；否则只供抽样使用。 */
+    private readonly refining = false,
+    private readonly weights: Float64Array = INFERENCE_WEIGHTS,
+    private readonly calibration: FlushCalibration = FLUSH_CALIBRATION,
   ) {
+    this.publicActions = publicActions;
     const unseen = fullDeck(level);
     const seen = createHandModel(
       [
@@ -168,10 +250,121 @@ export class PublicMemory {
     }
   }
 
+  /** 过牌是否已计入推断；连续牌型没有计入，仍要另打折扣。 */
+  explainsPass(play: Play): boolean {
+    return (
+      this.refining && slotOf(play) >= 0 && this.allocation() !== undefined
+    );
+  }
+
   /** 该家是否曾对同牌型、不更大的牌选择过牌。 */
   passedOn(seat: Seat, play: Play): boolean {
     const lowest = this.passes.get(`${seat}:${play.type}`);
     return lowest !== undefined && lowest <= play.strength;
+  }
+
+  /** 其他三家，从下家起按出牌顺序。 */
+  private get others(): readonly Seat[] {
+    const from = TURN_ORDER.indexOf(this.self!);
+    return [1, 2, 3].map((step) => TURN_ORDER[(from + step) % 4]);
+  }
+
+  /** 按推断分配未见牌；张数对不上（公开记录不全）或未启用时为空。 */
+  allocation(): Allocation | undefined {
+    if (this.joint) return this.joint;
+    if (this.trust <= 0 || !this.self) return undefined;
+    const { others } = this;
+    const hands = others.map((seat) => this.remaining[seat]);
+    if (hands.reduce((sum, count) => sum + count, 0) !== this.total)
+      return undefined;
+    const observed = observe(
+      this.publicActions,
+      this.remaining,
+      this.level,
+      this.levelIndex,
+    );
+    this.joint = new Allocation(
+      unseenKinds(this.unseen),
+      hands,
+      others.map((seat) =>
+        seatFeatures(
+          seat,
+          PARTNER[seat],
+          this.remaining,
+          observed,
+          this.levelIndex,
+        ),
+      ),
+      this.weights,
+      this.trust,
+    );
+    return this.joint;
+  }
+
+  /** 某家的推断持牌概率；没有推断时为空。 */
+  oddsOf(seat: Seat): SeatOdds | undefined {
+    const known = this.odds.get(seat);
+    if (known) return known;
+    const joint = this.allocation();
+    const index = joint ? this.others.indexOf(seat) : -1;
+    if (!joint || index < 0) return undefined;
+    const odds = new SeatOdds(
+      joint.shares[index],
+      this.remaining[seat],
+      this.levelIndex,
+    );
+    this.odds.set(seat, odds);
+    return odds;
+  }
+
+  /** 抽样时该家应先补发同花顺的概率，以及可选的各条；没有推断时为空。 */
+  hiddenFlush(
+    seat: Seat,
+  ):
+    | { readonly chance: number; readonly windows: readonly FlushWindow[] }
+    | undefined {
+    const odds = this.oddsOf(seat);
+    return (
+      odds && {
+        chance: missingFlushChance(odds, this.unseen, this.calibration),
+        windows: flushWindows(odds, 0, this.unseen),
+      }
+    );
+  }
+
+  /**
+   * 用推断修正均匀假设的概率。均匀假设为 0 表示牌已见完，必须保持为 0；
+   * 反之只要还有可能，就不能因推断变成 0，否则会误判为必胜。
+   */
+  private refine(
+    seat: Seat,
+    play: Play,
+    uniform: number,
+    kind: "beat" | "bomb",
+  ): number {
+    if (!this.refining || uniform <= 0 || uniform >= 1) return uniform;
+    const odds = this.oddsOf(seat);
+    if (!odds) return uniform;
+    // 压普通牌型的炸弹不分大小，共用一个结果。
+    const kindCode = TYPE_ORDER.indexOf(play.type);
+    const key =
+      (TURN_ORDER.indexOf(seat) << 16) |
+      (kind === "beat"
+        ? (kindCode << 10) | (play.size << 5) | play.strength
+        : isBombType(play.type)
+          ? (1 << 15) | (kindCode << 10) | (play.size << 5) | play.strength
+          : 1 << 15);
+    let chance = this.refined.get(key);
+    if (chance === undefined) {
+      chance = Math.max(
+        LEAST_CHANCE,
+        kind === "beat"
+          ? oddsToBeat(odds, play)
+          : oddsToBomb(odds, play, this.unseen, this.calibration),
+      );
+      this.refined.set(key, chance);
+    }
+    return chance;
   }
 
   private seatCards(seat: Seat): number {
@@ -202,6 +395,15 @@ export class PublicMemory {
 
   /** 某家有同牌型更大牌的概率（不含炸弹）。 */
   beats(seat: Seat, play: Play): number {
+    return this.refine(seat, play, this.uniformBeats(seat, play), "beat");
+  }
+
+  /** 某家有能压住这手牌的炸弹的概率。 */
+  bombs(seat: Seat, play: Play): number {
+    return this.refine(seat, play, this.uniformBombs(seat, play), "bomb");
+  }
+
+  private uniformBeats(seat: Seat, play: Play): number {
     const hand = this.seatCards(seat);
     if (isBombType(play.type) || hand < play.size) return 0;
     if (play.type === "single") {
@@ -240,8 +442,7 @@ export class PublicMemory {
     return 1 - none;
   }
 
-  /** 某家有能压住这手牌的炸弹的概率。 */
-  bombs(seat: Seat, play: Play): number {
+  private uniformBombs(seat: Seat, play: Play): number {
     const hand = this.seatCards(seat);
     if (hand < 4 || play.type === "four-jokers") return 0;
     const bomb = play.type === "normal-bomb";
