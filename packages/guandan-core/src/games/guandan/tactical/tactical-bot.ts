@@ -83,6 +83,8 @@ function analyse(view: TacticalView, parameters: TacticalParameters) {
     view.remainingCardCounts,
     level,
     levelIndex,
+    view.selfSeat,
+    parameters.inferenceTrust,
   );
   const evaluator = new TacticalEvaluator(
     {

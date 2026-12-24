@@ -58,13 +58,7 @@ export function searchOptions(
   const playout = new Playout(settings);
   const totals = options.map(() => 0);
   for (let world = 0; world < settings.worlds; world += 1) {
-    shuffle(deck, dice);
-    let from = 0;
-    const others = counts.map((count) => {
-      const hand = dealHand(deck, from, count);
-      from += count;
-      return split(hand);
-    });
+    const others = dealOthers(memory, counts, deck, dice).map(split);
     // 各候选用同一副假设的牌和同一串随机数，差异只来自出法本身。
     const seed = Math.floor(dice.next() * 4294967296);
     for (let index = 0; index < options.length; index += 1) {
@@ -164,6 +158,50 @@ function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
     else hand.counts[code - WILD + 12] += 1;
   }
   return hand;
+}
+
+/**
+ * 假设一次其他三家的手牌，依次为下家、对家、上家。有推断时先按推断抽各点数的
+ * 张数，再在同点的牌里随机定花色；没有推断时均匀洗牌。
+ */
+function dealOthers(
+  memory: PublicMemory,
+  counts: readonly number[],
+  deck: Uint8Array,
+  dice: Dice,
+): readonly HandModel[] {
+  const joint = memory.allocation();
+  if (!joint) {
+    shuffle(deck, dice);
+    let from = 0;
+    return counts.map((count) => {
+      from += count;
+      return dealHand(deck, from - count, count);
+    });
+  }
+  const { suits } = memory.unseen;
+  const pool: number[] = [];
+  const shares = joint.sample(() => dice.next());
+  const hands = shares.map((share, index) => ({
+    counts: share.slice(0, RANK_COUNT),
+    suits: new Uint8Array(52),
+    wilds: share[RANK_COUNT],
+    size: counts[index],
+  }));
+  for (let rank = 0; rank < 13; rank += 1) {
+    pool.length = 0;
+    for (let suit = 0; suit < 4; suit += 1)
+      for (let copy = 0; copy < suits[suit * 13 + rank]; copy += 1)
+        pool.push(suit * 13 + rank);
+    for (const hand of hands)
+      for (let taken = 0; taken < hand.counts[rank]; taken += 1) {
+        const pick = Math.floor(dice.next() * pool.length);
+        hand.suits[pool[pick]] += 1;
+        pool[pick] = pool[pool.length - 1];
+        pool.pop();
+      }
+  }
+  return hands;
 }
 
 function shuffle(deck: Uint8Array, dice: Dice): void {

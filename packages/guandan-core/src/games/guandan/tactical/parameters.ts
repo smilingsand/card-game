@@ -60,6 +60,8 @@ export interface TacticalParameters {
   readonly bombWillNear: number;
   /** 某家曾对同牌型、不更大的牌过牌时，对“他压不住”的相信程度。 */
   readonly passTrust: number;
+  /** 由出牌推断手牌的相信程度：0 为各家均匀随机，1 为按拟合的倾向。 */
+  readonly inferenceTrust: number;
 
   /** 抽样推演：假设多少副隐藏手牌；0 表示不推演。 */
   readonly worlds: number;
@@ -115,6 +117,7 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   bombWill: 0.136,
   bombWillNear: 0.809,
   passTrust: 0.207,
+  inferenceTrust: 0,
   worlds: 0,
   priorWeight: 2,
   headBonus: 1,
