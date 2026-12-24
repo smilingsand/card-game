@@ -304,8 +304,6 @@ export class Allocation {
         )
       : this.unseen;
     const [own, left, right] = this.weights;
-    const pairUp = (copies: Uint8Array) => (rank: number, count: number) =>
-      left[rank * COPIES + count] * right[rank * COPIES + copies[rank] - count];
     let share = this.shares[0];
     if (reserved) {
       share = new Float64Array(KINDS * COPIES);
@@ -316,47 +314,59 @@ export class Allocation {
           let rest = 0;
           for (let other = 0; other <= spare; other += 1)
             rest += left[at + other] * right[at + spare - other];
-          share[rank * COPIES + count] = own[rank * COPIES + count] * rest;
+          share[at + count] = own[at + count] * rest;
         }
     }
-    const weighFirst = (rank: number, count: number) =>
-      share[rank * COPIES + count];
     const one = draw(
       unseen,
       first,
-      weighFirst,
+      share,
       random,
       reserved
-        ? tails(unseen, first, weighFirst)
-        : (this.firstTail ??= tails(unseen, first, weighFirst)),
+        ? tails(unseen, first, share)
+        : (this.firstTail ??= tails(unseen, first, share)),
     );
     const rest = unseen.map((count, rank) => count - one[rank]);
-    const pair = pairUp(rest);
-    const two =
-      second === 0
-        ? new Uint8Array(KINDS)
-        : third === 0
-          ? rest
-          : draw(rest, second, pair, random, tails(rest, second, pair));
+    let two: Uint8Array = second === 0 ? new Uint8Array(KINDS) : rest;
+    if (second > 0 && third > 0) {
+      const pair = new Float64Array(KINDS * COPIES);
+      for (let rank = 0; rank < KINDS; rank += 1)
+        for (let count = 0; count <= rest[rank]; count += 1)
+          pair[rank * COPIES + count] =
+            left[rank * COPIES + count] *
+            right[rank * COPIES + rest[rank] - count];
+      two = draw(rest, second, pair, random, tails(rest, second, pair));
+    }
     return [one, two, rest.map((count, rank) => count - two[rank])];
   }
   private firstTail?: Float64Array;
 }
 
-type Weigh = (rank: number, count: number) => number;
-
-/** tails[点数 * WIDTH + 张数]：从该点数往后恰好拿到这么多张的总权重。 */
-function tails(copies: Uint8Array, hand: number, weigh: Weigh): Float64Array {
+/**
+ * tails[点数 * WIDTH + 张数]：从该点数往后恰好拿到这么多张的总权重。
+ * weights 按 [点数 * COPIES + 张数] 排列；只计算抽样时到得了的张数。
+ */
+function tails(
+  copies: Uint8Array,
+  hand: number,
+  weights: Float64Array,
+): Float64Array {
   const table = new Float64Array((KINDS + 1) * WIDTH);
   table[KINDS * WIDTH] = 1;
+  let before = copies.reduce((sum, count) => sum + count, 0);
+  let after = 0;
   for (let rank = KINDS - 1; rank >= 0; rank -= 1) {
+    const from = (rank + 1) * WIDTH;
+    before -= copies[rank];
+    const least = Math.max(0, hand - before);
     for (let count = 0; count <= copies[rank]; count += 1) {
-      const weight = weigh(rank, count);
+      const weight = weights[rank * COPIES + count];
       if (weight === 0) continue;
-      for (let size = count; size <= hand; size += 1)
-        table[rank * WIDTH + size] +=
-          weight * table[(rank + 1) * WIDTH + size - count];
+      const most = Math.min(hand, after + count);
+      for (let size = Math.max(count, least); size <= most; size += 1)
+        table[rank * WIDTH + size] += weight * table[from + size - count];
     }
+    after += copies[rank];
   }
   return table;
 }
@@ -364,7 +374,7 @@ function tails(copies: Uint8Array, hand: number, weigh: Weigh): Float64Array {
 function draw(
   copies: Uint8Array,
   hand: number,
-  weigh: Weigh,
+  weights: Float64Array,
   random: () => number,
   table: Float64Array,
 ): Uint8Array {
@@ -375,7 +385,8 @@ function draw(
     let chosen = 0;
     for (let count = 0; count <= Math.min(copies[rank], size); count += 1) {
       const weight =
-        weigh(rank, count) * table[(rank + 1) * WIDTH + size - count];
+        weights[rank * COPIES + count] *
+        table[(rank + 1) * WIDTH + size - count];
       if (weight <= 0) continue;
       chosen = count;
       point -= weight;

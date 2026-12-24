@@ -40,10 +40,13 @@ interface Range {
   readonly family: number;
   /** 牌型内的项次，见 fill。 */
   readonly item: number;
-  /** 手里若有比较值在 (above, below) 之间的同类牌，就与当时的选择不符。 */
-  readonly above: number;
-  readonly below: number;
+  /** 手里若有比较值落在其中的同类牌，就与当时的选择不符；第 n 位代表比较值 n。 */
+  readonly strengths: number;
 }
+
+/** 比较值在 (above, below) 之间的位图；比较值最大 17。 */
+const between = (above: number, below: number) =>
+  ((1 << Math.min(18, Math.max(0, below))) - 1) & ~((1 << (above + 1)) - 1);
 
 /** 一家的出牌记录，整理成可反复用来检验假设手牌的形式。 */
 export class SeatRecord {
@@ -75,17 +78,17 @@ export class SeatRecord {
         const family = familyOf(current);
         const above = current.strength;
         if (holder === PARTNER[seat]) {
-          this.ranges.push({ family, item: 3, above, below: 99 });
+          this.ranges.push({ family, item: 3, strengths: between(above, 99) });
           continue;
         }
         passes += 1;
         idle += 1;
         if (left[holder] <= URGENT_CARDS) quiet += 1;
         this.ranges.push(
-          { family, item: 0, above, below: above + NEAR + 1 },
-          { family, item: 1, above: above + NEAR, below: 99 },
+          { family, item: 0, strengths: between(above, above + NEAR + 1) },
+          { family, item: 1, strengths: between(above + NEAR, 99) },
         );
-        recent.push({ family, item: 2, above, below: 99 });
+        recent.push({ family, item: 2, strengths: between(above, 99) });
         continue;
       }
       recent = [];
@@ -98,8 +101,10 @@ export class SeatRecord {
       this.ranges.push({
         family,
         item: current ? 4 : 5,
-        above: current && !isBombType(current.type) ? current.strength : 0,
-        below: play.strength,
+        strengths: between(
+          current && !isBombType(current.type) ? current.strength : 0,
+          play.strength,
+        ),
       });
       if (!current && family > 0) this.leads.push(play.strength);
     }
@@ -123,22 +128,20 @@ export class SeatRecord {
     ];
   }
 
+  /** 写入与假设手牌无关的几项；每家只需写一次。 */
+  fillContext(out: Float32Array, offset: number): void {
+    out.set(this.context, offset + WORLD_WEIGHT_FEATURES - CONTEXT);
+  }
+
   /** 把一副假设手牌与记录的关系写进 out（长度 WORLD_WEIGHT_FEATURES，须先清零）。 */
   fill(out: Float32Array, offset: number, hand: SplitHand): void {
     fillSplit(out, offset, hand);
     let at = offset + SPLIT_FEATURES;
-    for (const { family, item, above, below } of this.ranges)
-      for (const group of hand.groups) {
-        const strength = groupStrength(group);
-        if (
-          strength > above &&
-          strength < below &&
-          familyOfGroup(group) === family
-        ) {
-          out[at + family * PER_FAMILY + item] += 0.5;
-          break;
-        }
-      }
+    const held = [0, 0, 0, 0];
+    for (const group of hand.groups)
+      held[familyOfGroup(group)] |= 1 << groupStrength(group);
+    for (const { family, item, strengths } of this.ranges)
+      if (held[family] & strengths) out[at + family * PER_FAMILY + item] += 0.5;
     // 领出别的牌型时留着的小牌。
     for (const lead of this.leads)
       for (const group of hand.groups)
@@ -148,10 +151,6 @@ export class SeatRecord {
     const bombs = Math.min(2, hand.bombs.length) / 2;
     for (const evidence of this.bombs) {
       out[at] = bombs * evidence;
-      at += 1;
-    }
-    for (const item of this.context) {
-      out[at] = item;
       at += 1;
     }
   }

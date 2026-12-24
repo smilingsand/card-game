@@ -64,7 +64,11 @@ export function quickSplit(hand: HandModel, levelIndex: number): SplitHand {
   for (let rank = 0; rank < 13; rank += 1)
     if (left[rank] === 2) pairs += 1;
     else if (left[rank] === 3) triples += 1;
-  for (let position = 0; position <= 11 && pairs >= triples + 3; position += 1) {
+  for (
+    let position = 0;
+    position <= 11 && pairs >= triples + 3;
+    position += 1
+  ) {
     const a = rankAt(position);
     const b = rankAt(position + 1);
     const c = rankAt(position + 2);
@@ -93,9 +97,16 @@ export function quickSplit(hand: HandModel, levelIndex: number): SplitHand {
   let lowestPair = 0;
   for (let rank = 0; rank < 13; rank += 1) {
     if (left[rank] !== 3) continue;
-    while (lowestPair < 12 && !(left[lowestPair] === 2 && lowestPair !== levelIndex))
+    while (
+      lowestPair < 12 &&
+      !(left[lowestPair] === 2 && lowestPair !== levelIndex)
+    )
       lowestPair += 1;
-    if (left[lowestPair] === 2 && lowestPair < 12 && lowestPair !== levelIndex) {
+    if (
+      left[lowestPair] === 2 &&
+      lowestPair < 12 &&
+      lowestPair !== levelIndex
+    ) {
       groups.push(encode(FULL, strength(rank), strength(lowestPair)));
       left[lowestPair] = 0;
     } else groups.push(encode(TRIPLE, strength(rank)));

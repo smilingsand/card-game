@@ -47,7 +47,7 @@ python scripts/inference-export.py net.npz <tactical 目录>
 npx vite-node --script scripts/world-dump.ts --in=g.jsonl --out=w --every=6
 python scripts/world-train.py --data w --out world.npz
 python scripts/inference-export.py world.npz <tactical 目录> WORLD_WEIGHTS
-npx vite-node --script scripts/world-check.ts --in=<留出牌谱> --trusts=0.25,0.5,1
+npx vite-node --script scripts/world-check.ts --in=<留出牌谱> --drafts=120,180 --trusts=0.5,1
 ```
 
 - 牌谱混合多种打法（含随机扰动和不用本项目公式的“随意玩家”），避免只适应机器人的习惯；`--mix=vnext:1` 的牌谱只作留出检验，不参与训练。

@@ -321,8 +321,7 @@ export class Playout {
       const type = groupType(groups[index]);
       const strength = groupStrength(groups[index]);
       const size = TYPE_SIZE[type];
-      let score =
-        strength + p.leadBias[type] + dice.next() * p.leadNoise;
+      let score = strength + p.leadBias[type] + dice.next() * p.leadNoise;
       if (size === foe)
         score +=
           type === SINGLE

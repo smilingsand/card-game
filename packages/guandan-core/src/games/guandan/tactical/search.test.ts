@@ -51,11 +51,7 @@ describe("简化推演", () => {
   it("对手一手走完时，己方必输", () => {
     const hands = [weak, "As", "4s 4h 6d 8c", "3d 6s 10c"].map(split);
     expect(
-      new Playout().run(
-        hands,
-        { ...start, holder: 1, turn: 1 },
-        new Dice(1),
-      ),
+      new Playout().run(hands, { ...start, holder: 1, turn: 1 }, new Dice(1)),
     ).toBeLessThan(0);
   });
 });
