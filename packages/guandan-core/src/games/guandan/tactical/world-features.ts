@@ -18,15 +18,32 @@ import {
   TYPE_CODE,
   type SplitHand,
 } from "./playout";
+import { RANK_COUNT, strengthOf, type HandModel } from "./hand-model";
 import type { Play } from "./public-memory";
 
-/** 每家手牌的项数：单张 16、对子 16、三张与三带二 14、连续牌型 3 × 3、炸弹 7、汇总 8。 */
-export const WORLD_HAND_FEATURES = 70;
+/** 一家假设的手牌：原始张数与分好的各手。 */
+export interface WorldHand {
+  readonly model: HandModel;
+  readonly split: SplitHand;
+}
+
+/** 简化推演若干次的平均升级数与平均胜负（正数为自己一方）。 */
+export interface PlayoutOutcome {
+  readonly swing: number;
+  readonly head: number;
+}
+
+/** 每家手牌的项数：单张 16、对子 16、三张与三带二 14、连续牌型 3 × 3、炸弹 7、汇总 8、各点数张数 17。 */
+export const WORLD_HAND_FEATURES = 87;
 /** 每家与桌面牌关系的项数。 */
 export const WORLD_CROSS_FEATURES = 5;
-/** 三家合计：先三家手牌，再三家的关系。 */
+/** 简化推演的结果：平均升级数、平均胜负。 */
+const PLAYOUT_FEATURES = 2;
+/** 随候选变化的部分：三家与桌面牌的关系，加简化推演的结果。 */
+export const WORLD_PAIR_FEATURES = 3 * WORLD_CROSS_FEATURES + PLAYOUT_FEATURES;
+/** 先三家手牌，再随候选变化的部分。 */
 export const WORLD_FEATURE_COUNT =
-  3 * (WORLD_HAND_FEATURES + WORLD_CROSS_FEATURES);
+  3 * WORLD_HAND_FEATURES + WORLD_PAIR_FEATURES;
 
 /** 多大才算“多半收得回牌权”，按牌型。 */
 const CONTROL = [15, 14, 13, 13, 11, 10, 12];
@@ -34,7 +51,8 @@ const CONTROL = [15, 14, 13, 13, 11, 10, 12];
 export function fillWorldHand(
   out: Float32Array,
   offset: number,
-  hand: SplitHand,
+  { split: hand, model }: WorldHand,
+  levelIndex: number,
 ): void {
   let weak = 0;
   let weakSingles = 0;
@@ -67,9 +85,13 @@ export function fillWorldHand(
   out[at + 5] = groups <= 2 && hand.cards > 0 ? 1 : 0;
   out[at + 6] = weak <= 1 && hand.cards > 0 ? 1 : 0;
   out[at + 7] = weak <= 2 && hand.cards > 0 ? 1 : 0;
+  // 分手只取一种分法，原始张数补上它丢掉的信息。
+  for (let rank = 0; rank < RANK_COUNT; rank += 1)
+    out[at + 6 + strengthOf(rank, levelIndex)] = model.counts[rank] / 4;
+  out[at + 24] = model.wilds / 2;
 }
 
-export function fillWorldCross(
+function fillCross(
   out: Float32Array,
   offset: number,
   hand: SplitHand,
@@ -97,21 +119,34 @@ export function fillWorldCross(
   out[offset + 4] = hand.cards === top.size && ready > 0 ? 1 : 0;
 }
 
-/** 训练用：一次写齐三家（下家、对家、上家）。 */
+/** 某副假设的手牌下，一种出法（桌面牌变为 top）之后的部分。 */
+export function fillWorldPair(
+  out: Float32Array,
+  offset: number,
+  hands: readonly WorldHand[],
+  top: Play,
+  outcome: PlayoutOutcome,
+): void {
+  hands.forEach((hand, seat) =>
+    fillCross(out, offset + seat * WORLD_CROSS_FEATURES, hand.split, top),
+  );
+  const at = offset + 3 * WORLD_CROSS_FEATURES;
+  out[at] = outcome.swing / 3;
+  out[at + 1] = outcome.head;
+}
+
+/** 训练用：一次写齐三家（下家、对家、上家）和推演结果。 */
 export function fillWorld(
   out: Float32Array,
   offset: number,
-  hands: readonly SplitHand[],
+  hands: readonly WorldHand[],
   top: Play,
+  outcome: PlayoutOutcome,
+  levelIndex: number,
 ): void {
   out.fill(0, offset, offset + WORLD_FEATURE_COUNT);
-  hands.forEach((hand, seat) => {
-    fillWorldHand(out, offset + seat * WORLD_HAND_FEATURES, hand);
-    fillWorldCross(
-      out,
-      offset + 3 * WORLD_HAND_FEATURES + seat * WORLD_CROSS_FEATURES,
-      hand,
-      top,
-    );
-  });
+  hands.forEach((hand, seat) =>
+    fillWorldHand(out, offset + seat * WORLD_HAND_FEATURES, hand, levelIndex),
+  );
+  fillWorldPair(out, offset + 3 * WORLD_HAND_FEATURES, hands, top, outcome);
 }

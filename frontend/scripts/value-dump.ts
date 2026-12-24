@@ -31,7 +31,7 @@ for (const line of chosen) {
     if (!result.ok) throw new Error(`${log.seed}: ${result.code}`);
     table.advance(action, result.state);
   }
-  writer.finish(log.finish, log.seed);
+  writer.finish(log.finish, log.seed % 1e6);
 }
 writer.close();
 console.log(

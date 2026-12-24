@@ -38,6 +38,13 @@ export class Table {
     this.deck = [...game.cardsById.values()].sort((left, right) => (left.id < right.id ? -1 : 1));
     this.index = new Map(this.deck.map((card, index) => [card.id, index]));
   }
+  /** 从当前局面分出一桌，之后互不影响。 */
+  fork(): Table {
+    const copy = new Table(this.game);
+    copy.state = this.state;
+    copy.actions.push(...this.actions);
+    return copy;
+  }
   hand(seat: Seat): readonly Card[] {
     return this.state.hands[seat].map((id) => this.game.cardsById.get(id)!);
   }

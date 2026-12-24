@@ -39,6 +39,9 @@ export type NetWeights = Readonly<
   >
 >;
 
+/** 两个输出：平均升级数（已除以 3）、平均胜负（−1 到 1）。 */
+const OUTPUTS = 2;
+
 /**
  * 第一层是对输入的线性累加，因此可以把“候选”和“假设的手牌”两部分分别算好再相加，
  * 每一对组合只需重算后两层。
@@ -52,7 +55,7 @@ export class ValueNet {
   private readonly b3: Float32Array;
   private readonly skip: Float32Array;
   private readonly hidden: Float32Array;
-  /** 累加结果的长度：第一层各单元，末位是直连输出的部分。 */
+  /** 累加结果的长度：第一层各单元，末尾是直连两个输出的部分。 */
   readonly width: number;
 
   constructor(weights: NetWeights, inputs: number) {
@@ -66,8 +69,8 @@ export class ValueNet {
     this.b3 = load("b3");
     this.skip = load("skip");
     this.hidden = new Float32Array(this.b2.length);
-    this.width = this.b1.length + 1;
-    if (this.skip.length !== inputs)
+    this.width = this.b1.length + OUTPUTS;
+    if (this.skip.length !== inputs * OUTPUTS)
       throw new Error("估值权重与输入不匹配，需要重新训练");
   }
 
@@ -81,25 +84,30 @@ export class ValueNet {
       const row = (first + index) * units;
       for (let unit = 0; unit < units; unit += 1)
         sum[unit] += value * w1[row + unit];
-      sum[units] += value * skip[first + index];
+      for (let output = 0; output < OUTPUTS; output += 1)
+        sum[units + output] += value * skip[(first + index) * OUTPUTS + output];
     }
   }
 
-  /** 由累加结果算出估值，单位为级：正数对自己一方有利，已含头游奖励。 */
-  estimate(sum: Float32Array): number {
-    const { b1, w2, b2, w3, hidden } = this;
+  /** 由累加结果算出估值，单位为级：升级数 + 头游奖励 × 胜负，正数对自己一方有利。 */
+  estimate(sum: Float32Array, headBonus: number): number {
+    const { b1, w2, b2, w3, b3, hidden } = this;
     const units = b1.length;
-    const outputs = b2.length;
+    const width = b2.length;
     hidden.set(b2);
     for (let unit = 0; unit < units; unit += 1) {
       const value = sum[unit] + b1[unit];
       if (value <= 0) continue;
-      const row = unit * outputs;
-      for (let to = 0; to < outputs; to += 1) hidden[to] += value * w2[row + to];
+      const row = unit * width;
+      for (let to = 0; to < width; to += 1) hidden[to] += value * w2[row + to];
     }
-    let result = this.b3[0] + sum[units];
-    for (let to = 0; to < outputs; to += 1)
-      if (hidden[to] > 0) result += hidden[to] * w3[to];
-    return result * 4;
+    let swing = b3[0] + sum[units];
+    let head = b3[1] + sum[units + 1];
+    for (let to = 0; to < width; to += 1)
+      if (hidden[to] > 0) {
+        swing += hidden[to] * w3[to * OUTPUTS];
+        head += hidden[to] * w3[to * OUTPUTS + 1];
+      }
+    return 3 * swing + headBonus * head;
   }
 }

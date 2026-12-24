@@ -76,9 +76,55 @@ interface Flush {
   readonly wilds: number;
 }
 
+/** （后缀编号，状态）→ 下标的开放寻址散列表；比 Map 快数倍。 */
+class Memo {
+  private mask = 2047;
+  private nodes = new Int32Array(2048);
+  private states = new Int32Array(2048);
+  private values = new Int32Array(2048);
+  private used = 0;
+
+  /** 返回已存下标；没有则为 -1。后缀编号从 1 开始，0 表示空位。 */
+  get(node: number, state: number): number {
+    let slot = this.slotOf(node, state);
+    for (;;) {
+      const held = this.nodes[slot];
+      if (held === 0) return -1;
+      if (held === node && this.states[slot] === state)
+        return this.values[slot];
+      slot = (slot + 1) & this.mask;
+    }
+  }
+
+  set(node: number, state: number, value: number): void {
+    if (this.used * 2 > this.mask) this.grow();
+    let slot = this.slotOf(node, state);
+    while (this.nodes[slot] !== 0) slot = (slot + 1) & this.mask;
+    this.nodes[slot] = node;
+    this.states[slot] = state;
+    this.values[slot] = value;
+    this.used += 1;
+  }
+
+  private slotOf(node: number, state: number): number {
+    const mixed = Math.imul(node, 0x9e3779b1) ^ Math.imul(state, 0x85ebca6b);
+    return (mixed ^ (mixed >>> 15)) & this.mask;
+  }
+
+  private grow(): void {
+    const { nodes, states, values } = this;
+    this.mask = this.mask * 2 + 1;
+    this.nodes = new Int32Array(this.mask + 1);
+    this.states = new Int32Array(this.mask + 1);
+    this.values = new Int32Array(this.mask + 1);
+    this.used = 0;
+    for (let slot = 0; slot < nodes.length; slot += 1)
+      if (nodes[slot] !== 0) this.set(nodes[slot], states[slot], values[slot]);
+  }
+}
+
 export class HandPlanner {
-  /** 按后缀编号分表：后缀编号 → 状态 → costs / choices 下标。 */
-  private readonly memo: Map<number, number>[] = [];
+  private readonly memo = new Memo();
   private readonly nodes = new Map<number, number>();
   private readonly costs: number[] = [];
   private readonly choices: number[] = [];
@@ -268,7 +314,6 @@ export class HandPlanner {
       if (node === undefined) {
         node = this.nodes.size + 1;
         this.nodes.set(key, node);
-        this.memo[node] = new Map();
       }
       id = node;
       this.ids[position] = id;
@@ -289,9 +334,9 @@ export class HandPlanner {
       const open = ((state >> 16) & 15) - D_OFFSET;
       return wilds === 0 && open >= 0 && (state & 0x3fff) === 0 ? 0 : Infinity;
     }
-    const memo = this.memo[this.ids[position]];
-    const known = memo.get(state);
-    if (known !== undefined) return this.costs[known];
+    const node = this.ids[position];
+    const known = this.memo.get(node, state);
+    if (known >= 0) return this.costs[known];
 
     const s1 = state & 3;
     const s2 = (state >> 2) & 3;
@@ -420,7 +465,7 @@ export class HandPlanner {
             }
           }
     }
-    memo.set(state, this.costs.length);
+    this.memo.set(node, state, this.costs.length);
     this.costs.push(best);
     this.choices.push(choice);
     return best;
@@ -443,7 +488,7 @@ export class HandPlanner {
     const attachedPairs: { rank: number; wilds: number }[] = [];
     for (let position = 0; position <= LAST; position += 1) {
       this.solve(position, state);
-      const choice = this.choices[this.memo[this.ids[position]].get(state)!];
+      const choice = this.choices[this.memo.get(this.ids[position], state)];
       const ns = choice & 3;
       const np = (choice >> 2) & 1;
       const nq = (choice >> 3) & 1;
