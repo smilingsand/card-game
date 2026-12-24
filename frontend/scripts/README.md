@@ -25,6 +25,18 @@ npm --prefix frontend run guandan:tune -- --iterations=50 --out=../temp/strategy
 - 让方向相反的两组参数互相对战，沿胜出方向移动；`--out` 已存在时从其中的参数继续。
 - 结果不会自动生效：确认后手动写入 `packages/guandan-core/src/games/guandan/tactical/parameters.ts`，跑固定牌例，再用没用过的种子段对战验收。
 
+## 手牌推断与配合检查
+
+```bash
+cd frontend
+npx vite-node --script scripts/inference-lab.ts --mode=measure --start=30900000 --matchups=<策略打包文件>*80
+npx vite-node --script scripts/teamwork-lab.ts --module=<策略打包文件> --start=33000000 --deals=300
+```
+
+- `inference-lab.ts`：`fit` 拟合 `inference-weights.ts` 的系数，`measure` 与均匀假设比较对数损失和 Brier 分。
+- `teamwork-lab.ts`：把首选换成另一种出法打完整局，按情形统计哪类选择有系统性错误。
+- 策略打包文件：擂台把历史版本留在 `temp/strategy-baselines/`。
+
 ## 旧策略
 
 `normal-vNext` 只用于离线对照，以及 `tactical-v1` 意外给不出合法动作时的兜底，产品里没有切换开关。线上版需要退回时，在 Vercel 重新发布之前的部署。

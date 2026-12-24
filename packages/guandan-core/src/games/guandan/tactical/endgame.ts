@@ -1,6 +1,6 @@
 // Shared Guandan core source.
 /**
- * 残局精算：剩牌不多时，按公开信息假设若干副隐藏手牌，每副都用完整信息的对抗搜索
+ * 残局精算：剩牌不多时，按公开信息（含由出牌推断的分布）假设若干副隐藏手牌，每副都用完整信息的对抗搜索
  * 求出各候选的最终升级数，取平均后与已有的得分（评估公式或抽样推演）合并。
  *
  * 完整信息搜索假定各家都看得见牌，会低估隐藏信息的作用，所以保留已有的得分作为先验。
@@ -8,18 +8,15 @@
  */
 import { EndgameSolver, type SolverState } from "./endgame-solver";
 import { HandGraph, powerOf, typeCode } from "./hand-graph";
-import { RANK_COUNT, strengthOf, type HandModel } from "./hand-model";
+import type { HandModel } from "./hand-model";
 import { HandPlanner, uniformGroupCosts } from "./hand-planner";
 import type { TacticalParameters } from "./parameters";
 import { Dice } from "./playout";
 import { TURN_ORDER } from "./public-memory";
 import {
-  dealHand,
-  rankOfCode,
+  createDealer,
   seedOf,
-  shuffle,
   startAfter,
-  unseenCards,
   type SearchContext,
   type SearchOption,
 } from "./search";
@@ -36,8 +33,6 @@ const INDIFFERENT = 8;
 const FINE_NODES = 500;
 /** 总剩牌不超过它时考虑全部出法，否则只考虑不拆散手牌的出法。 */
 const FULL_CARDS = 20;
-/** 总剩牌超过它时进一步收紧。 */
-const STRICT_CARDS = 42;
 
 /** 列出并筛选一种出法的耗时，折合成展开多少个局面。 */
 const MOVE_COST = 30;
@@ -46,15 +41,6 @@ const LARGEST_HAND = 20;
 
 /** 落后超过多少倍的不确定度就不再计算。 */
 const DROP_ERRORS = 2;
-/** 分牌与过牌记录不符时，最多重分几次。 */
-const REDEALS = 8;
-/** 用来核对过牌记录的牌型，以及该点数恰好有几张时算“现成的一手”。 */
-const TELLING = [
-  ["single", 1],
-  ["pair", 2],
-  ["three-with-pair", 3],
-] as const;
-
 /** 是否小到值得精算。 */
 export function isEndgame(
   remaining: SearchContext["remaining"],
@@ -81,70 +67,31 @@ export function solveOptions(
 ): readonly number[] | undefined {
   const { levelIndex, memory } = context;
   const self = TURN_ORDER.indexOf(context.self);
-  const counts = [1, 2, 3].map(
-    (offset) => context.remaining[TURN_ORDER[(self + offset) % 4]],
-  );
-  const deck = unseenCards(memory.unseen);
-  if (deck.length !== counts[0] + counts[1] + counts[2]) return undefined;
-  const total = hand.size + deck.length;
-  const large = total > FULL_CARDS;
-  const strict = total > STRICT_CARDS;
+  const seats = [1, 2, 3].map((offset) => TURN_ORDER[(self + offset) % 4]);
+  const counts = seats.map((seat) => context.remaining[seat]);
+  const { unseen } = memory;
+  // 公开记录不全时张数对不上，无法假设出完整的手牌。
+  if (unseen.size !== counts[0] + counts[1] + counts[2]) return undefined;
+  const large = hand.size + unseen.size > FULL_CARDS;
   const planner = large
     ? new HandPlanner(levelIndex, uniformGroupCosts())
     : undefined;
   let budget = settings.endgameNodes;
-  const own = new HandGraph(hand, levelIndex, planner, strict);
+  const own = new HandGraph(hand, levelIndex, planner);
   const mine = options.map((option) => own.nodeOf(option.after));
   const starts = options.map((option) => startAfter(option, context));
   const dice = new Dice(seedOf(options, context));
+  const deal = createDealer(memory, seats, counts, dice);
   const known = new Map<string, HandGraph>();
-  const graphOf = (from: number, count: number): HandGraph => {
-    const key = deck
-      .slice(from, from + count)
-      .sort()
-      .join();
+  const graphOf = (held: HandModel): HandGraph => {
+    const key = `${held.suits.join("")}${held.wilds}${held.counts[13]}${held.counts[14]}`;
     let graph = known.get(key);
     if (!graph) {
-      graph = new HandGraph(
-        dealHand(deck, from, count),
-        levelIndex,
-        planner,
-        strict,
-      );
+      graph = new HandGraph(held, levelIndex, planner);
       known.set(key, graph);
       if (large) budget -= graph.moves.length * MOVE_COST;
     }
     return graph;
-  };
-  // 各家放过的牌型：手里若有现成更大的一手，当时多半会出。
-  const passes = counts.flatMap((count, index) => {
-    const seat = TURN_ORDER[(self + index + 1) % 4];
-    const from = counts.slice(0, index).reduce((sum, item) => sum + item, 0);
-    return TELLING.flatMap(([type, size]) => {
-      const strength = memory.passedAt(seat, type);
-      return strength === undefined || count < size
-        ? []
-        : [{ from, count, size, strength }];
-    });
-  });
-  /** 当前分牌与过牌记录相符的程度，1 为完全相符。 */
-  const plausibility = (): number => {
-    let chance = 1;
-    for (const { from, count, size, strength } of passes) {
-      const held = new Uint8Array(RANK_COUNT);
-      for (let index = from; index < from + count; index += 1) {
-        const rank = rankOfCode(deck[index]);
-        if (rank >= 0) held[rank] += 1;
-      }
-      if (
-        held.some(
-          (cards, rank) =>
-            cards === size && strengthOf(rank, levelIndex) > strength,
-        )
-      )
-        chance *= 1 - settings.endgameTrust;
-    }
-    return chance;
   };
 
   /** rows[i] 是第 i 副假设中各候选的结果；已出局的候选不再计算。 */
@@ -153,16 +100,7 @@ export function solveOptions(
   let failed = 0;
   let differs = false;
   for (let world = 0; world < settings.endgameWorlds; world += 1) {
-    for (let attempt = 0; attempt < REDEALS; attempt += 1) {
-      shuffle(deck, dice);
-      if (passes.length === 0 || dice.next() < plausibility()) break;
-    }
-    const graphs = [
-      own,
-      graphOf(0, counts[0]),
-      graphOf(counts[0], counts[1]),
-      graphOf(counts[0] + counts[1], counts[2]),
-    ];
+    const graphs = [own, ...deal().map(graphOf)];
     const roots = graphs.map((graph) => graph.root);
     const states = active.map((index): SolverState => {
       const { current, holder, turn, finished } = starts[index];

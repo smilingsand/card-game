@@ -102,8 +102,6 @@ export class HandGraph {
     hand: HandModel,
     private readonly levelIndex: number,
     planner?: HandPlanner,
-    /** 连为争牌权而拆出的炸弹也不考虑。 */
-    strict = false,
   ) {
     const useful = flushCards(hand);
     let bit = 0;
@@ -133,19 +131,14 @@ export class HandGraph {
       (left, right) => left.type - right.type || left.power - right.power,
     );
     this.root = this.node(radix - 1, hand.size);
-    if (planner && hand.size > SMALL_HAND)
-      this.markWasteful(hand, planner, strict);
+    if (planner && hand.size > SMALL_HAND) this.markWasteful(hand, planner);
   }
 
   /**
    * 牌还多时缩小搜索范围：出掉这手牌后，剩余手牌至少要用的手数不能明显增加。
    * 炸弹允许多用一手（拆牌争牌权），其余牌型不允许。
    */
-  private markWasteful(
-    hand: HandModel,
-    planner: HandPlanner,
-    strict: boolean,
-  ): void {
+  private markWasteful(hand: HandModel, planner: HandPlanner): void {
     const fewest = planner.cost(hand);
     const wasteOf = new Map<number, boolean>();
     for (const move of this.moves) {
@@ -153,7 +146,7 @@ export class HandGraph {
       if (wasteful === undefined) {
         const extra =
           planner.cost(this.modelOf(this.root.key - move.delta)) + 1 - fewest;
-        wasteful = extra > (move.type === BOMB && !strict ? 1.5 : 0.5);
+        wasteful = extra > (move.type === BOMB ? 1.5 : 0.5);
         wasteOf.set(move.delta, wasteful);
       }
       move.wasteful = wasteful;

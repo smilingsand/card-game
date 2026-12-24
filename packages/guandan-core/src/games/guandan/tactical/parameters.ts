@@ -60,6 +60,10 @@ export interface TacticalParameters {
   readonly bombWillNear: number;
   /** 某家曾对同牌型、不更大的牌过牌时，对“他压不住”的相信程度。 */
   readonly passTrust: number;
+  /** 由出牌推断手牌的相信程度，用于抽样：0 为各家均匀随机，1 为按拟合的倾向。 */
+  readonly inferenceTrust: number;
+  /** 1 表示评估公式的概率也用推断修正；离线对战没有提升，默认不用。 */
+  readonly inferenceInFormula: number;
 
   /** 抽样推演：假设多少副隐藏手牌；0 表示不推演。 */
   readonly worlds: number;
@@ -87,8 +91,6 @@ export interface TacticalParameters {
   readonly endgameNodes: number;
   /** 精算中已有的得分每相差 1，相当于精算结果相差多少级。 */
   readonly endgamePrior: number;
-  /** 某家曾放过更小的同类牌时，相信“他手里没有现成更大的一手”的程度。 */
-  readonly endgameTrust: number;
 }
 
 export const DEFAULT_PARAMETERS: TacticalParameters = {
@@ -129,6 +131,8 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   bombWill: 0.136,
   bombWillNear: 0.809,
   passTrust: 0.207,
+  inferenceTrust: 1,
+  inferenceInFormula: 0,
   worlds: 60,
   priorWeight: 1,
   valueWeight: 1,
@@ -141,8 +145,7 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   simControl: 0.5,
   simSplit: 0.3,
   endgameWorlds: 24,
-  endgameCards: 50,
+  endgameCards: 30,
   endgameNodes: 50000,
-  endgamePrior: 0.5,
-  endgameTrust: 0.7,
+  endgamePrior: 0.3,
 };

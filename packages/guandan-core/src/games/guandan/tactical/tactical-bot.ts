@@ -83,6 +83,9 @@ export function prepare(view: TacticalView, parameters: TacticalParameters) {
     view.remainingCardCounts,
     level,
     levelIndex,
+    view.selfSeat,
+    parameters.inferenceTrust,
+    parameters.inferenceInFormula > 0,
   );
   const evaluator = new TacticalEvaluator(
     {

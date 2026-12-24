@@ -1,6 +1,6 @@
 // Shared Guandan core source.
 /**
- * 抽样推演：把未见的牌按各家张数随机分配多次，对每种候选出法在每副假设的牌上
+ * 抽样推演：把未见的牌按推断和各家张数随机分配多次，对每种候选出法在每副假设的牌上
  * 估计终局（终局估值，或用简化打法打完一局），比较平均结果。只使用自己的手牌和公开信息；随机数种子也由它们算出，
  * 因此同一局面必得同一选择。计算量按次数限制，不看时钟。
  */
@@ -65,11 +65,10 @@ export function searchOptions(
   const { levelIndex, memory, evaluator } = context;
   const totals = options.map(({ prior }) => prior * settings.priorWeight);
   const self = TURN_ORDER.indexOf(context.self);
-  const counts = [1, 2, 3].map(
-    (offset) => context.remaining[TURN_ORDER[(self + offset) % 4]],
-  );
-  const deck = unseenCards(memory.unseen);
+  const seats = [1, 2, 3].map((offset) => TURN_ORDER[(self + offset) % 4]);
+  const counts = seats.map((seat) => context.remaining[seat]);
   const dice = new Dice(seedOf(options, context));
+  const deal = createDealer(memory, seats, counts, dice);
   const valued = settings.valueWeight > 0;
   const valuer = valued ? new WorldValuer(options, context) : undefined;
   const simulated = settings.playoutWeight > 0;
@@ -85,13 +84,7 @@ export function searchOptions(
     ? options.map((option) => startAfter(option, context))
     : [];
   for (let world = 0; world < settings.worlds; world += 1) {
-    shuffle(deck, dice);
-    let from = 0;
-    const others = counts.map((count) => {
-      const hand = dealHand(deck, from, count);
-      from += count;
-      return quickSplit(hand, levelIndex);
-    });
+    const others = deal().map((hand) => quickSplit(hand, levelIndex));
     // 各候选用同一副假设的牌和同一串随机数，差异只来自出法本身。
     const seed = Math.floor(dice.next() * 4294967296);
     valuer?.enter(others);
@@ -236,7 +229,7 @@ function trailingPasses(actions: readonly PublicActionProjection[]): number {
 
 /** 牌的编号：0–51 为 花色 * 13 + 点数，52 逢人配，53 小王，54 大王。 */
 const WILD = 52;
-export function unseenCards(unseen: HandModel): Uint8Array {
+function unseenCards(unseen: HandModel): Uint8Array {
   const cards: number[] = [];
   for (let code = 0; code < 52; code += 1)
     for (let copy = 0; copy < unseen.suits[code]; copy += 1) cards.push(code);
@@ -247,15 +240,7 @@ export function unseenCards(unseen: HandModel): Uint8Array {
   return Uint8Array.from(cards);
 }
 
-/** 牌编号对应的点数；逢人配为 -1。 */
-export const rankOfCode = (code: number): number =>
-  code < WILD ? code % 13 : code === WILD ? -1 : code - WILD + 12;
-
-export function dealHand(
-  deck: Uint8Array,
-  from: number,
-  count: number,
-): HandModel {
+function dealHand(deck: Uint8Array, from: number, count: number): HandModel {
   const hand: HandModel = {
     counts: new Uint8Array(RANK_COUNT),
     suits: new Uint8Array(52),
@@ -273,7 +258,84 @@ export function dealHand(
   return hand;
 }
 
-export function shuffle(deck: Uint8Array, dice: Dice): void {
+/**
+ * 返回发牌函数：每次假设一副其他三家的手牌，顺序与 seats 一致（下家、对家、上家）。
+ * 有推断时按推断抽各点数的张数，再在同点的牌里随机定花色；没有推断时均匀洗牌。
+ */
+export function createDealer(
+  memory: PublicMemory,
+  seats: readonly Seat[],
+  counts: readonly number[],
+  dice: Dice,
+): () => readonly HandModel[] {
+  const joint = memory.allocation();
+  if (!joint) {
+    const deck = unseenCards(memory.unseen);
+    return () => {
+      shuffle(deck, dice);
+      let from = 0;
+      return counts.map((count) => {
+        from += count;
+        return dealHand(deck, from - count, count);
+      });
+    };
+  }
+  const flushes = seats.map((seat, index) =>
+    counts[index] >= 5 ? memory.hiddenFlush(seat) : undefined,
+  );
+  const random = () => dice.next();
+  return () => {
+    const left = memory.unseen.suits.slice();
+    const hands = counts.map((size): HandModel => ({
+      counts: new Uint8Array(RANK_COUNT),
+      suits: new Uint8Array(52),
+      wilds: 0,
+      size,
+    }));
+    const give = (hand: HandModel, code: number) => {
+      left[code] -= 1;
+      hand.suits[code] += 1;
+      hand.counts[code % 13] += 1;
+    };
+    let reserved: Uint8Array[] | undefined;
+    flushes.forEach((flush, seat) => {
+      if (!flush || random() >= flush.chance) return;
+      const open = flush.windows.filter(({ codes }) =>
+        codes.every((code) => left[code] > 0),
+      );
+      let point = random() * open.reduce((sum, item) => sum + item.chance, 0);
+      const chosen = open.find((item) => (point -= item.chance) < 0);
+      if (!chosen) return;
+      reserved ??= hands.map(() => new Uint8Array(RANK_COUNT + 1));
+      for (const code of chosen.codes) {
+        give(hands[seat], code);
+        reserved[seat][code % 13] += 1;
+      }
+    });
+    const total = new Uint8Array(13);
+    left.forEach((count, code) => (total[code % 13] += count));
+    joint.sample(random, reserved).forEach((share, seat) => {
+      const hand = hands[seat];
+      hand.wilds = share[RANK_COUNT];
+      for (let rank = 13; rank < RANK_COUNT; rank += 1)
+        hand.counts[rank] = share[rank];
+      for (let rank = 0; rank < 13; rank += 1)
+        for (let taken = 0; taken < share[rank]; taken += 1) {
+          let pick = Math.floor(random() * total[rank]);
+          let code = rank;
+          while (pick >= left[code]) {
+            pick -= left[code];
+            code += 13;
+          }
+          total[rank] -= 1;
+          give(hand, code);
+        }
+    });
+    return hands;
+  };
+}
+
+function shuffle(deck: Uint8Array, dice: Dice): void {
   for (let index = deck.length - 1; index > 0; index -= 1) {
     const other = Math.floor(dice.next() * (index + 1));
     const card = deck[index];
