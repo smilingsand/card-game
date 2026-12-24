@@ -143,7 +143,7 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   inferenceTrust: 1,
   inferenceInFormula: 0,
   worlds: 60,
-  draftWorlds: 180,
+  draftWorlds: 120,
   draftTrust: 0.5,
   priorWeight: 1,
   valueWeight: 1,

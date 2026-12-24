@@ -27,6 +27,9 @@ const WHOLE = 21;
 /** 该点数的情况。 */
 const LOCAL = 46;
 export const EVIDENCE_COUNT = FEATURE_COUNT + WHOLE + LOCAL;
+/** 各点数相同的那一段证据的起止。 */
+export const WHOLE_FIRST = FEATURE_COUNT;
+export const WHOLE_LAST = FEATURE_COUNT + WHOLE;
 
 export interface EvidenceSource {
   readonly self: Seat;

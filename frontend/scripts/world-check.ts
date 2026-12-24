@@ -1,7 +1,7 @@
 /**
  * 检验假设牌面的质量：用抽样牌面估计各家“有没有炸弹、能不能压住桌面、还剩几手”的概率，与真实手牌比较。
- * 用法：npx vite-node --script scripts/world-check.ts --in=牌谱.jsonl [--games=200] [--every=9] [--worlds=60] [--drafts=180] [--trusts=0.5,1]
- * 各列依次为：均匀抽样、线性推断、网络推断、网络推断加整手牌加权重抽（按 trusts 各一列）。数值为对数损失，越低越好。
+ * 用法：npx vite-node --script scripts/world-check.ts --in=牌谱.jsonl [--games=200] [--every=9] [--worlds=60] [--drafts=120,180] [--trusts=0.5,1]
+ * 各列依次为：均匀抽样、线性推断、网络推断、网络推断加整手牌加权重抽（drafts 与 trusts 的每种组合各一列）。数值为对数损失，越低越好。
  */
 import { readFileSync } from "node:fs";
 import type { Seat } from "../../packages/guandan-core/src/platform/types";
@@ -37,9 +37,17 @@ const option = (name: string, fallback: string) =>
   process.argv.find((item) => item.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const every = Number(option("every", "9"));
 const worlds = Number(option("worlds", "60"));
-const drafts = Number(option("drafts", "180"));
-const trusts = option("trusts", "1").split(",").map(Number);
-const NAMES = ["均匀", "线性", "网络", ...trusts.map((trust) => `加权${trust}`)];
+const drafts = option("drafts", "180").split(",").map(Number);
+const trusts = option("trusts", "0.5").split(",").map(Number);
+const settings = drafts.flatMap((draftWorlds) =>
+  trusts.map((draftTrust) => ({ draftWorlds, draftTrust }))
+);
+const NAMES = [
+  "均匀",
+  "线性",
+  "网络",
+  ...settings.map((item) => `${item.draftWorlds} 副加权${item.draftTrust}`)
+];
 const totals = new Map<string, { n: number; hits: number; loss: number[]; mean: number[] }>();
 
 function record(name: string, truth: boolean, chances: readonly number[]): void {
@@ -105,9 +113,7 @@ function check(table: Table): void {
     ...[remember(0), remember(1, INFERENCE_WEIGHTS), memory].map((item) =>
       Array.from({ length: worlds }, splitter(item))
     ),
-    ...trusts.map((draftTrust) =>
-      assumeWorlds(worlds, context, { draftWorlds: drafts, draftTrust }).map(({ splits }) => splits)
-    )
+    ...settings.map((item) => assumeWorlds(worlds, context, item).map(({ splits }) => splits))
   ];
   const seen = highest ? observe(actions, remaining, levelRank, levelIndex) : [];
   const top = highestSeat ? seen.filter((item) => item.play).at(-1)?.play : undefined;

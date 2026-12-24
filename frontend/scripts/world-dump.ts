@@ -71,13 +71,11 @@ function write(table: Table): void {
   for (let world = 0; world <= worlds; world += 1) {
     const hands =
       world === 0 ? seats.map((seat) => createHandModel(table.hand(seat), levelRank)) : deal();
-    hands.forEach((hand, seat) =>
-      records[seat].fill(
-        out,
-        (world * 3 + seat) * WORLD_WEIGHT_FEATURES,
-        quickSplit(hand, levelIndex)
-      )
-    );
+    hands.forEach((hand, seat) => {
+      const at = (world * 3 + seat) * WORLD_WEIGHT_FEATURES;
+      records[seat].fillContext(out, at);
+      records[seat].fill(out, at, quickSplit(hand, levelIndex));
+    });
   }
   writeSync(
     file,

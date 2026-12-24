@@ -304,7 +304,7 @@ export class PublicMemory {
             unseen,
             own: createHandModel(this.selfHand, this.level),
             levelIndex,
-          }).map((evidence) => model.tilts(evidence))
+          }).map((evidence) => model.tilts(evidence, unseen))
         : others.map((seat) =>
             linearTilts(
               seatFeatures(

@@ -161,7 +161,7 @@ describe("由出牌推断手牌", () => {
       const [east] = new Allocation(
         unseen,
         [27, 27, 27],
-        evidence.map((rows) => net.tilts(rows)),
+        evidence.map((rows) => net.tilts(rows, unseen)),
       ).shares;
       return (["9", "10", "J", "Q"] as const).reduce(
         (sum, rank) => sum + east[rankIndex(rank) * 9 + 1],

@@ -4,7 +4,7 @@
  * 各座、各点数共用同一组权重。离线训练见 frontend/scripts/inference-train.py。
  */
 import { KINDS } from "./inference";
-import { EVIDENCE_COUNT } from "./inference-evidence";
+import { EVIDENCE_COUNT, WHOLE_FIRST, WHOLE_LAST } from "./inference-evidence";
 import { INFERENCE_NET } from "./inference-net-weights";
 import { decode, type NetWeights } from "./value-net";
 
@@ -29,25 +29,45 @@ export class InferenceNet {
       throw new Error("推断权重与证据不匹配，需要重新训练");
   }
 
-  /** evidence 为一家的 KINDS 行证据；返回 [点数 * NET_CLASSES + 类] 的倾向。 */
-  tilts(evidence: Float32Array): Float32Array {
+  /**
+   * evidence 为一家的 KINDS 行证据；返回 [点数 * NET_CLASSES + 类] 的倾向。
+   * unseen 为 0 的点数不影响分配，跳过不算。
+   */
+  tilts(evidence: Float32Array, unseen: Uint8Array): Float32Array {
     const { w1, b1, w2, b2, w3, b3, skip } = this.layers;
     const { first, second } = this;
     const [wide, narrow] = [first.length, second.length];
     const result = new Float32Array(KINDS * NET_CLASSES);
-    for (let rank = 0; rank < KINDS; rank += 1) {
-      const out = rank * NET_CLASSES;
-      first.set(b1);
-      second.set(b2);
-      result.set(b3, out);
-      for (let item = 0; item < EVIDENCE_COUNT; item += 1) {
+    /** 把第 rank 行的若干项证据累加进第一层和直连输出。 */
+    const add = (
+      rank: number,
+      from: number,
+      to: number,
+      units: Float32Array,
+      direct: Float32Array,
+      out: number,
+    ) => {
+      for (let item = from; item < to; item += 1) {
         const value = evidence[rank * EVIDENCE_COUNT + item];
         if (value === 0) continue;
         for (let unit = 0; unit < wide; unit += 1)
-          first[unit] += value * w1[item * wide + unit];
+          units[unit] += value * w1[item * wide + unit];
         for (let group = 0; group < NET_CLASSES; group += 1)
-          result[out + group] += value * skip[item * NET_CLASSES + group];
+          direct[out + group] += value * skip[item * NET_CLASSES + group];
       }
+    };
+    // 该家的整体情况在各点数的行里相同，只累加一次。
+    const base = b1.slice();
+    const straight = b3.slice();
+    add(0, WHOLE_FIRST, WHOLE_LAST, base, straight, 0);
+    for (let rank = 0; rank < KINDS; rank += 1) {
+      if (unseen[rank] === 0) continue;
+      const out = rank * NET_CLASSES;
+      first.set(base);
+      second.set(b2);
+      result.set(straight, out);
+      add(rank, 0, WHOLE_FIRST, first, result, out);
+      add(rank, WHOLE_LAST, EVIDENCE_COUNT, first, result, out);
       for (let unit = 0; unit < wide; unit += 1) {
         const value = first[unit];
         if (value <= 0) continue;
