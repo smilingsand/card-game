@@ -17,38 +17,25 @@ import {
   type HandModel,
 } from "./hand-model";
 import type { HandPlanner } from "./hand-planner";
+import {
+  BOMB,
+  bombPower,
+  bombPowerOf,
+  FULL,
+  PAIR,
+  SINGLE,
+  TRIPLE,
+  TYPE_CODE,
+} from "./playout";
 import type { Play } from "./public-memory";
-import type { PatternType } from "../patterns";
 
-const SINGLE = 0;
-const PAIR = 1;
-const TRIPLE = 2;
-const FULL = 3;
 const PAIR_RUN = 4;
 const PLATE = 5;
 const STRAIGHT = 6;
-/** 所有炸弹同属一类，按 power 比较。 */
-export const BOMB = 7;
-const TYPE_CODE: Readonly<Record<PatternType, number>> = {
-  single: SINGLE,
-  pair: PAIR,
-  triple: TRIPLE,
-  "three-with-pair": FULL,
-  "three-consecutive-pairs": PAIR_RUN,
-  "steel-plate": PLATE,
-  straight: STRAIGHT,
-  "normal-bomb": BOMB,
-  "straight-flush": BOMB,
-  "four-jokers": BOMB,
-};
 export const typeCode = (play: Play): number => TYPE_CODE[play.type];
-/** 同类牌之间的大小；同花顺介于五张和六张炸弹之间。 */
-export const powerOf = ({ type, size, strength }: Play): number =>
-  TYPE_CODE[type] < BOMB ? strength : bombPower(type, size, strength);
-const bombPower = (type: PatternType, size: number, strength: number) =>
-  (type === "four-jokers" ? 100 : type === "straight-flush" ? 55 : size * 10) *
-    32 +
-  strength;
+/** 同类牌之间的大小；所有炸弹同属一类。 */
+export const powerOf = (play: Play): number =>
+  typeCode(play) < BOMB ? play.strength : bombPowerOf(play);
 
 const rankAtRun = (value: number) => (value === 1 ? ACE : value - 2);
 

@@ -6,14 +6,14 @@ import type { Card, Seat } from "../../../platform/types";
 import { recognizePatterns, type PatternInterpretation } from "../patterns";
 import { applyAction, type TurnAction, type TurnState } from "../turns";
 import { EndgameSolver, type SolverState } from "./endgame-solver";
-import { BOMB, HandGraph, powerOf, typeCode } from "./hand-graph";
+import { HandGraph, powerOf, typeCode } from "./hand-graph";
 import {
   createHandModel,
   isWildcard,
   rankIndex,
   type LevelRank,
 } from "./hand-model";
-import { Dice } from "./playout";
+import { BOMB, Dice } from "./playout";
 import type { Play } from "./public-memory";
 
 const SEATS: readonly Seat[] = ["east", "north", "west", "south"];

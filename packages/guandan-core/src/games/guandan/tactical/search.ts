@@ -1,13 +1,18 @@
 // Shared Guandan core source.
 /**
- * 抽样推演：把未见的牌按各家张数随机分配多次，对每种候选出法各打完一局，
- * 比较平均结果。只使用自己的手牌和公开信息；随机数种子也由它们算出，
+ * 抽样推演：把未见的牌按各家张数随机分配多次，对每种候选出法在每副假设的牌上
+ * 估计终局（终局估值，或用简化打法打完一局），比较平均结果。只使用自己的手牌和公开信息；随机数种子也由它们算出，
  * 因此同一局面必得同一选择。计算量按次数限制，不看时钟。
  */
 import type { Seat } from "../../../platform/types";
 import type { PublicActionProjection } from "../public-action-projection";
-import { RANK_COUNT, strengthOf, type HandModel } from "./hand-model";
-import type { HandPlanner } from "./hand-planner";
+import type { TacticalEvaluator } from "./evaluation";
+import {
+  RANK_COUNT,
+  strengthOf,
+  type HandModel,
+  type LevelRank,
+} from "./hand-model";
 import {
   Dice,
   Playout,
@@ -17,6 +22,17 @@ import {
 } from "./playout";
 import type { TacticalParameters } from "./parameters";
 import { TURN_ORDER, type Play, type PublicMemory } from "./public-memory";
+import { quickSplit } from "./quick-split";
+import { VALUE_FEATURE_COUNT, ValueFeatures } from "./value-features";
+import { ValueNet } from "./value-net";
+import { VALUE_WEIGHTS } from "./value-weights";
+import {
+  fillWorldCross,
+  fillWorldHand,
+  WORLD_CROSS_FEATURES,
+  WORLD_FEATURE_COUNT,
+  WORLD_HAND_FEATURES,
+} from "./world-features";
 
 export interface SearchOption {
   /** 出这手牌之后自己剩下的牌；play 为空表示过牌。 */
@@ -28,14 +44,17 @@ export interface SearchOption {
 
 export interface SearchContext {
   readonly self: Seat;
+  readonly level: LevelRank;
   readonly remaining: Readonly<Record<Seat, number>>;
   readonly current?: Play;
   readonly holder?: Seat;
   readonly publicActions: readonly PublicActionProjection[];
   readonly memory: PublicMemory;
-  readonly planner: HandPlanner;
+  readonly evaluator: TacticalEvaluator;
   readonly levelIndex: number;
 }
+
+let sharedNet: ValueNet | undefined;
 
 /** 返回各候选的综合得分，单位为级，顺序与输入一致。 */
 export function searchOptions(
@@ -43,43 +62,123 @@ export function searchOptions(
   context: SearchContext,
   settings: TacticalParameters,
 ): readonly number[] {
-  const { planner, levelIndex, memory } = context;
-  const strength = (rank: number) => strengthOf(rank, levelIndex);
-  const split = (hand: HandModel): SplitHand =>
-    splitHand(planner.plan(hand), strength);
-  const own = options.map((option) => split(option.after));
-  const starts = options.map((option) => startAfter(option, context));
+  const { levelIndex, memory, evaluator } = context;
+  const totals = options.map(({ prior }) => prior * settings.priorWeight);
   const self = TURN_ORDER.indexOf(context.self);
   const counts = [1, 2, 3].map(
     (offset) => context.remaining[TURN_ORDER[(self + offset) % 4]],
   );
   const deck = unseenCards(memory.unseen);
   const dice = new Dice(seedOf(options, context));
+  const valued = settings.valueWeight > 0;
+  const valuer = valued ? new WorldValuer(options, context) : undefined;
+  const simulated = settings.playoutWeight > 0;
   const playout = new Playout(settings);
-  const totals = options.map(() => 0);
+  const own = simulated
+    ? options.map((option) =>
+        splitHand(evaluator.planner.plan(option.after), (rank) =>
+          strengthOf(rank, levelIndex),
+        ),
+      )
+    : [];
+  const starts = simulated
+    ? options.map((option) => startAfter(option, context))
+    : [];
   for (let world = 0; world < settings.worlds; world += 1) {
     shuffle(deck, dice);
     let from = 0;
     const others = counts.map((count) => {
       const hand = dealHand(deck, from, count);
       from += count;
-      return split(hand);
+      return quickSplit(hand, levelIndex);
     });
     // 各候选用同一副假设的牌和同一串随机数，差异只来自出法本身。
     const seed = Math.floor(dice.next() * 4294967296);
+    valuer?.enter(others);
     for (let index = 0; index < options.length; index += 1) {
-      const swing = playout.run(
-        [own[index], ...others],
-        starts[index],
-        new Dice(seed),
-      );
-      totals[index] += swing + settings.headBonus * Math.sign(swing);
+      if (valuer)
+        totals[index] +=
+          (settings.valueWeight * valuer.estimate(index)) / settings.worlds;
+      if (simulated) {
+        const swing = playout.run(
+          [own[index], ...others],
+          starts[index],
+          new Dice(seed),
+        );
+        totals[index] +=
+          (settings.playoutWeight *
+            (swing + settings.headBonus * Math.sign(swing))) /
+          settings.worlds;
+      }
     }
   }
-  return options.map(
-    (option, index) =>
-      totals[index] / settings.worlds + settings.priorWeight * option.prior,
-  );
+  return totals;
+}
+
+/** 用终局估值评价“候选 × 假设的手牌”；两部分各自只算一次。 */
+class WorldValuer {
+  private readonly net: ValueNet;
+  private readonly tops: readonly Play[];
+  private readonly mine: readonly Float32Array[];
+  private readonly theirs: Float32Array;
+  private readonly sum: Float32Array;
+  private readonly hand = new Float32Array(WORLD_HAND_FEATURES);
+  private readonly cross = new Float32Array(3 * WORLD_CROSS_FEATURES);
+  private others: readonly SplitHand[] = [];
+
+  constructor(options: readonly SearchOption[], context: SearchContext) {
+    sharedNet ??= new ValueNet(
+      VALUE_WEIGHTS,
+      VALUE_FEATURE_COUNT + WORLD_FEATURE_COUNT,
+    );
+    this.net = sharedNet;
+    this.theirs = new Float32Array(this.net.width);
+    this.sum = new Float32Array(this.net.width);
+    this.tops = options.map(({ play }) => play ?? context.current!);
+    const features = new ValueFeatures(context);
+    const input = new Float32Array(VALUE_FEATURE_COUNT);
+    this.mine = options.map(({ play, after, prior }) => {
+      const sum = new Float32Array(this.net.width);
+      features.fill(input, 0, play, after, prior);
+      this.net.accumulate(input, 0, sum);
+      return sum;
+    });
+  }
+
+  enter(others: readonly SplitHand[]): void {
+    this.others = others;
+    this.theirs.fill(0);
+    others.forEach((other, seat) => {
+      this.hand.fill(0);
+      fillWorldHand(this.hand, 0, other);
+      this.net.accumulate(
+        this.hand,
+        VALUE_FEATURE_COUNT + seat * WORLD_HAND_FEATURES,
+        this.theirs,
+      );
+    });
+  }
+
+  estimate(index: number): number {
+    const { sum, theirs, cross } = this;
+    const mine = this.mine[index];
+    for (let unit = 0; unit < sum.length; unit += 1)
+      sum[unit] = mine[unit] + theirs[unit];
+    this.others.forEach((other, seat) =>
+      fillWorldCross(
+        cross,
+        seat * WORLD_CROSS_FEATURES,
+        other,
+        this.tops[index],
+      ),
+    );
+    this.net.accumulate(
+      cross,
+      VALUE_FEATURE_COUNT + 3 * WORLD_HAND_FEATURES,
+      sum,
+    );
+    return this.net.estimate(sum);
+  }
 }
 
 export function startAfter(

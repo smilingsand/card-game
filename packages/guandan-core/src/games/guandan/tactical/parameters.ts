@@ -65,6 +65,9 @@ export interface TacticalParameters {
   readonly worlds: number;
   /** 评估得分每相差 1，相当于推演结果相差多少级。 */
   readonly priorWeight: number;
+  /** 终局估值与简化打法推演各占的权重；0 表示不用。 */
+  readonly valueWeight: number;
+  readonly playoutWeight: number;
   /** 头游本身（相对于升级数）的额外权重。 */
   readonly headBonus: number;
   /** 推演中各家用炸弹拦截的意愿：对手剩 5 张内 / 10 张内 / 自己手数少 / 平时。 */
@@ -82,7 +85,7 @@ export interface TacticalParameters {
   readonly endgameCards: number;
   /** 单次决策最多展开多少个局面。 */
   readonly endgameNodes: number;
-  /** 精算中评估得分每相差 1，相当于结果相差多少级。 */
+  /** 精算中已有的得分每相差 1，相当于精算结果相差多少级。 */
   readonly endgamePrior: number;
   /** 某家曾放过更小的同类牌时，相信“他手里没有现成更大的一手”的程度。 */
   readonly endgameTrust: number;
@@ -126,8 +129,10 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   bombWill: 0.136,
   bombWillNear: 0.809,
   passTrust: 0.207,
-  worlds: 0,
-  priorWeight: 2,
+  worlds: 60,
+  priorWeight: 1,
+  valueWeight: 1,
+  playoutWeight: 0.4,
   headBonus: 1,
   simBombUrgent: 0.95,
   simBombNear: 0.55,
@@ -137,7 +142,7 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   simSplit: 0.3,
   endgameWorlds: 24,
   endgameCards: 50,
-  endgameNodes: 80000,
+  endgameNodes: 50000,
   endgamePrior: 0.5,
   endgameTrust: 0.7,
 };

@@ -87,7 +87,7 @@ export class TacticalEvaluator {
   }
 
   /** 两个对手都没有同牌型更大牌的概率。 */
-  private control(play: Play): number {
+  control(play: Play): number {
     return (
       (1 - this.beats(this.next, play)) * (1 - this.beats(this.previous, play))
     );
@@ -187,7 +187,7 @@ export class TacticalEvaluator {
    * 持有牌权时一路走完的机会。route：除最后一手外每手都收得回来；
    * last：最后一手也没人压得住，走完后由队友接风。
    */
-  private finishRoute(after: HandModel): { route: number; last: number } {
+  finishRoute(after: HandModel): { route: number; last: number } {
     if (after.size > 14) return { route: 0, last: 0 };
     let others = 1;
     let weakest = 1;

@@ -6,7 +6,8 @@
  * 3 上家，偶数座位是自己一方。规则（轮转、接风、终局）与 `turns.ts` 相同，
  * 一致性由 `endgame.test.ts` 与规则引擎逐步核对。
  */
-import { BOMB, SMALL_HAND, type HandGraph, type HandNode } from "./hand-graph";
+import { SMALL_HAND, type HandGraph, type HandNode } from "./hand-graph";
+import { BOMB } from "./playout";
 
 /** 轮到 turn 行动的局面；type < 0 表示领牌。 */
 export interface SolverState {

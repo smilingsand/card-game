@@ -1,10 +1,10 @@
 // Shared Guandan core source.
 /**
  * 残局精算：剩牌不多时，按公开信息假设若干副隐藏手牌，每副都用完整信息的对抗搜索
- * 求出各候选的最终升级数，取平均后与评估得分合并。
+ * 求出各候选的最终升级数，取平均后与已有的得分（评估公式或抽样推演）合并。
  *
- * 完整信息搜索假定各家都看得见牌，会低估隐藏信息的作用，所以保留评估得分作为先验。
- * 计算量按局面数限制，不看时钟；算不完的假设作废，作废太多就退回评估公式。
+ * 完整信息搜索假定各家都看得见牌，会低估隐藏信息的作用，所以保留已有的得分作为先验。
+ * 计算量按局面数限制，不看时钟；算不完的假设作废，作废太多就沿用已有的得分。
  */
 import { EndgameSolver, type SolverState } from "./endgame-solver";
 import { HandGraph, powerOf, typeCode } from "./hand-graph";
@@ -34,7 +34,7 @@ const FEWEST_WORLDS = 4;
 const WORLD_SHARE = 5;
 /** 一开始就连续这么多副算不完，说明局面太大，不再尝试。 */
 const HOPELESS = 2;
-/** 连续这么多副假设中各候选结果都相同，说明选哪个都一样，交给评估公式。 */
+/** 连续这么多副假设中各候选结果都相同，说明选哪个都一样，沿用已有的得分。 */
 const INDIFFERENT = 8;
 /** 细分升级数时保底的局面数。 */
 const FINE_NODES = 500;
@@ -72,10 +72,14 @@ export function isEndgame(
   return settings.endgameWorlds > 0 && total <= settings.endgameCards;
 }
 
-/** 返回各候选的综合得分，单位为级，顺序与输入一致；算不出来时返回空。 */
+/**
+ * 返回各候选的综合得分，单位为级，顺序与输入一致；算不出来时返回空。
+ * hand 是出牌前的手牌，priors 是评估公式或抽样推演已给出的得分。
+ */
 export function solveOptions(
   hand: HandModel,
   options: readonly SearchOption[],
+  priors: readonly number[],
   context: SearchContext,
   settings: TacticalParameters,
 ): readonly number[] | undefined {
@@ -186,7 +190,7 @@ export function solveOptions(
       active.forEach((index, at) => (row[index] = values[at]));
       rows.push(row);
       if (values.some((value) => value !== values[0])) differs = true;
-      active = contenders(rows, active, options, settings.endgamePrior);
+      active = contenders(rows, active, priors, settings.endgamePrior);
     } else failed += 1;
     budget -= solver.visited;
     if (budget <= 0 || active.length === 1) break;
@@ -194,9 +198,9 @@ export function solveOptions(
     if (!differs && rows.length >= INDIFFERENT) return undefined;
   }
   if (rows.length < FEWEST_WORLDS) return undefined;
-  return options.map((option, index) =>
+  return priors.map((prior, index) =>
     active.includes(index)
-      ? average(rows, index) + settings.endgamePrior * option.prior
+      ? average(rows, index) + settings.endgamePrior * prior
       : Number.NEGATIVE_INFINITY,
   );
 }
@@ -208,12 +212,12 @@ const average = (rows: readonly (readonly number[])[], index: number) =>
 function contenders(
   rows: readonly (readonly number[])[],
   active: readonly number[],
-  options: readonly SearchOption[],
+  priors: readonly number[],
   priorWeight: number,
 ): number[] {
   if (rows.length < FEWEST_WORLDS) return [...active];
   const scoreOf = (index: number) =>
-    average(rows, index) + priorWeight * options[index].prior;
+    average(rows, index) + priorWeight * priors[index];
   const leader = active.reduce((best, index) =>
     scoreOf(index) > scoreOf(best) ? index : best,
   );
