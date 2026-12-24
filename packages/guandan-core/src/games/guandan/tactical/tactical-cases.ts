@@ -59,14 +59,15 @@ export const TACTICAL_CASES: readonly TacticalCase[] = [
   },
   {
     id: "B6",
-    name: "整手牌再好，开局也不先领对小王或级牌",
+    name: "整手牌再好，开局也不先领王或炸弹",
     scenario: {
       level: "8",
       self: "west",
       hand: "3s 3h 4s 4h 5h 5s 6s 6h 7h 8c 8c 8h 8s 9c Jc Qc Ac Ah As Ah sj sj",
       counts: { east: 27, north: 27, south: 27 },
     },
-    accept: (action) => !isBomb(action) && !/joker|[ :]8( |$)/.test(action),
+    // 领单张 8（级牌）可以：重发隐藏牌 600 次打完，与领 3 没有可测差别（−0.08±0.12 级）。
+    accept: (action) => !isBomb(action) && !/joker/.test(action),
   },
   {
     id: "B7",
@@ -157,13 +158,14 @@ export const TACTICAL_CASES: readonly TacticalCase[] = [
   },
   {
     id: "D3",
-    name: "只剩炸弹和一手牌时，炸下来走完",
+    name: "只剩炸弹和两小手牌时，炸下来或留着炸弹，不拆牌",
     scenario: {
       hand: "8s 8h 8d 8c 5s 5h 5d 3s 3d",
       counts: { east: 9, north: 12, west: 10 },
       table: { seat: "west", cards: "As" },
     },
-    accept: (action) => action === "normal-bomb:8 8 8 8",
+    // 重发隐藏牌 600 次打完，过牌比立刻炸好 0.15±0.05 级，两种都算对。
+    accept: (action) => action === "normal-bomb:8 8 8 8" || action === "pass",
   },
   {
     id: "E1",
