@@ -124,19 +124,20 @@ function fit(): void {
   }
   const cached = options.points && existsSync(options.points);
   const points: Point[] = cached ? (deserialize(readFileSync(options.points!)) as Point[]) : [];
-  if (!cached) eachPoint((game) => {
-    const { self, level, levelIndex, remaining, actions, others, cards } = lookAt(game);
-    const memory = new PublicMemory(cards, actions, remaining, level, levelIndex, self);
-    const observed = observe(actions, remaining, level, levelIndex);
-    points.push({
-      kinds: unseenKinds(memory.unseen),
-      hands: others.map((seat) => remaining[seat]),
-      features: others.map((seat) =>
-        Float32Array.from(seatFeatures(seat, PARTNER[seat], remaining, observed, levelIndex))
-      ),
-      truth: others.map((seat) => unseenKinds(createHandModel(handOf(game, seat), level)))
+  if (!cached)
+    eachPoint((game) => {
+      const { self, level, levelIndex, remaining, actions, others, cards } = lookAt(game);
+      const memory = new PublicMemory(cards, actions, remaining, level, levelIndex, self);
+      const observed = observe(actions, remaining, level, levelIndex);
+      points.push({
+        kinds: unseenKinds(memory.unseen),
+        hands: others.map((seat) => remaining[seat]),
+        features: others.map((seat) =>
+          Float32Array.from(seatFeatures(seat, PARTNER[seat], remaining, observed, levelIndex))
+        ),
+        truth: others.map((seat) => unseenKinds(createHandModel(handOf(game, seat), level)))
+      });
     });
-  });
   if (options.points && !cached) writeFileSync(options.points, serialize(points));
   console.log(`决策点 ${points.length}`);
   const size = CLASS_COUNT * FEATURE_COUNT;
@@ -216,8 +217,7 @@ function measure(): void {
     options.weights && JSON.parse(readFileSync(options.weights, "utf8"));
   const custom = groups && Float64Array.from(groups.flat());
   const calibration = options.calibration?.split(",").map(Number) as
-    | [number, number, number]
-    | undefined;
+    [number, number, number] | undefined;
   const PASS_TRUST = 0.207;
   const VARIANTS = ["均匀", "均匀+过牌折扣", "推断", "推断+过牌折扣"];
   interface Score {
@@ -266,7 +266,15 @@ function measure(): void {
     // 系数全为 0 就是均匀随机的联合分配。
     const flatWeights = new Float64Array(CLASS_COUNT * FEATURE_COUNT);
     const flat = new PublicMemory(
-      cards, actions, remaining, level, levelIndex, self, 1, true, flatWeights
+      cards,
+      actions,
+      remaining,
+      level,
+      levelIndex,
+      self,
+      1,
+      true,
+      flatWeights
     );
     const joints = [flat, inferred].map((memory) => memory.allocation()!);
     others.forEach((seat, index) => {
@@ -349,7 +357,10 @@ const stageOf = (cards: number) =>
   cards <= 5 ? "剩1-5" : cards <= 10 ? "剩6-10" : cards <= 17 ? "剩11-17" : "剩18+";
 
 /** 抽样手牌与真实手牌的组成是否相符：各抽 worlds 副，统计常见特征的比例。 */
-const composition = new Map<string, { actual: number; uniform: number; inferred: number; n: number }>();
+const composition = new Map<
+  string,
+  { actual: number; uniform: number; inferred: number; n: number }
+>();
 function sampleHands(
   game: TableGame,
   plain: PublicMemory,

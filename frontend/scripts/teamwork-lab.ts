@@ -72,7 +72,8 @@ function finish(game: TableGame): readonly Seat[] {
   return table.state.finished;
 }
 
-const few = (cards: number) => (cards <= 2 ? "1-2" : cards <= 5 ? "3-5" : cards <= 10 ? "6-10" : "11+");
+const few = (cards: number) =>
+  cards <= 2 ? "1-2" : cards <= 5 ? "3-5" : cards <= 10 ? "6-10" : "11+";
 const groups = new Map<string, number[]>();
 const note = (key: string, value: number) => {
   const list = groups.get(key);
@@ -118,7 +119,11 @@ for (let seed = start; seed < start + deals; seed += 1) {
     const bomb = ranked.find((item) => isBomb(item.action));
     if (highestSeat) {
       const holder =
-        highestSeat === mate ? "队友持牌" : highestSeat === ORDER[(place + 3) % 4] ? "上家持牌" : "下家持牌";
+        highestSeat === mate
+          ? "队友持牌"
+          : highestSeat === ORDER[(place + 3) % 4]
+            ? "上家持牌"
+            : "下家持牌";
       if (best === pass) {
         compare(`${holder}：过→跟`, play);
         if (highestSeat !== mate) compare(`${holder}：过→炸`, bomb);
@@ -126,7 +131,8 @@ for (let seed = start; seed < start + deals; seed += 1) {
       else compare(`${holder}：跟→过`, pass);
     } else if (left(mate) > 0) {
       const need = left(mate);
-      const feeds = (item: TacticalDecision) => lengthOf(item.action) === need && !isBomb(item.action);
+      const feeds = (item: TacticalDecision) =>
+        lengthOf(item.action) === need && !isBomb(item.action);
       if (need <= 5) {
         const feeding = ranked.find(feeds);
         const other = ranked.find((item) => !feeds(item));

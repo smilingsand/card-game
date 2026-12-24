@@ -149,11 +149,7 @@ describe("由出牌推断手牌", () => {
       suit: "spades" as const,
       rank,
     });
-    const act = (
-      sequence: number,
-      actor: Seat,
-      rank?: "3" | "4",
-    ) =>
+    const act = (sequence: number, actor: Seat, rank?: "3" | "4") =>
       rank
         ? {
             sequence,
@@ -188,8 +184,8 @@ describe("由出牌推断手牌", () => {
           {
             selfSeat: table.state.current,
             levelRank: table.levelRank ?? "2",
-            selfHand: table.state.hands[table.state.current].map(
-              (id) => table.cardsById.get(id)!,
+            selfHand: table.state.hands[table.state.current].map((id) =>
+              table.cardsById.get(id)!,
             ),
             highest: table.state.highest,
             highestSeat: table.state.highestSeat,

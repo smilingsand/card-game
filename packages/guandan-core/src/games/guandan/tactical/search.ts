@@ -286,14 +286,12 @@ export function createDealer(
   const random = () => dice.next();
   return () => {
     const left = memory.unseen.suits.slice();
-    const hands = counts.map(
-      (size): HandModel => ({
-        counts: new Uint8Array(RANK_COUNT),
-        suits: new Uint8Array(52),
-        wilds: 0,
-        size,
-      }),
-    );
+    const hands = counts.map((size): HandModel => ({
+      counts: new Uint8Array(RANK_COUNT),
+      suits: new Uint8Array(52),
+      wilds: 0,
+      size,
+    }));
     const give = (hand: HandModel, code: number) => {
       left[code] -= 1;
       hand.suits[code] += 1;

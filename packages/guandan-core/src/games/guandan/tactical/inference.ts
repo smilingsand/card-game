@@ -473,8 +473,7 @@ export class SeatOdds {
       let sum = 0;
       for (let low = 0; low <= left; low += 1)
         sum +=
-          this.prefix[place * WIDTH + low] *
-          suffix[place * WIDTH + left - low];
+          this.prefix[place * WIDTH + low] * suffix[place * WIDTH + left - low];
       return sum;
     });
     return this.complement(none);
@@ -519,9 +518,7 @@ export class SeatOdds {
   }
 
   private complement(none: number): number {
-    return this.whole > 0
-      ? Math.min(1, Math.max(0, 1 - none / this.whole))
-      : 0;
+    return this.whole > 0 ? Math.min(1, Math.max(0, 1 - none / this.whole)) : 0;
   }
 
   /** 各点数（含逢人配）恰好持有若干张的概率。 */

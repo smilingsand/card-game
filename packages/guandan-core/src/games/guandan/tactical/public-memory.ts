@@ -168,7 +168,10 @@ export function observe(
         current = play;
         holder = seat;
       }
-      const { counts } = createHandModel(action.cards as readonly Card[], level);
+      const { counts } = createHandModel(
+        action.cards as readonly Card[],
+        level,
+      );
       return { ...before, play, counts };
     });
 }
@@ -249,7 +252,9 @@ export class PublicMemory {
 
   /** 过牌是否已计入推断；连续牌型没有计入，仍要另打折扣。 */
   explainsPass(play: Play): boolean {
-    return this.refining && slotOf(play) >= 0 && this.allocation() !== undefined;
+    return (
+      this.refining && slotOf(play) >= 0 && this.allocation() !== undefined
+    );
   }
 
   /** 该家是否曾对同牌型、不更大的牌选择过牌。 */

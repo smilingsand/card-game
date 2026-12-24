@@ -122,7 +122,7 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   bombWill: 0.136,
   bombWillNear: 0.809,
   passTrust: 0.207,
-  inferenceTrust: 0,
+  inferenceTrust: 1,
   inferenceInFormula: 0,
   worlds: 60,
   priorWeight: 1,
