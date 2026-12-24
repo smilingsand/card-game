@@ -7,7 +7,6 @@
  *   held=1 只用 value-train.py 留作验证的组。多组参数用逗号分隔，一次比完。
  */
 import { readFileSync } from "node:fs";
-import { constants, setPriority } from "node:os";
 import { pathToFileURL } from "node:url";
 import type { Seat } from "../../packages/guandan-core/src/platform/types";
 import {
@@ -19,7 +18,6 @@ import { DEFAULT_PARAMETERS } from "../../packages/guandan-core/src/games/guanda
 import type * as tacticalBot from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
 import { dealOf, decodeAction, swingFor, Table } from "./value-log";
 
-setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 const option = (name: string, fallback: string) =>
   process.argv.find((item) => item.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const strategy = (await import(
