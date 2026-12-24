@@ -122,6 +122,20 @@ export function atLeast(
 }
 
 const LEAST_CHANCE = 1e-6;
+const TYPE_CODE: Readonly<Record<PatternType, number>> = {
+  single: 0,
+  pair: 1,
+  triple: 2,
+  "three-with-pair": 3,
+  "three-consecutive-pairs": 4,
+  "steel-plate": 5,
+  straight: 6,
+  "normal-bomb": 7,
+  "straight-flush": 8,
+  "four-jokers": 9,
+};
+const passKey = (seat: Seat, type: PatternType) =>
+  TURN_ORDER.indexOf(seat) * 16 + TYPE_CODE[type];
 const TYPE_ORDER: readonly PatternType[] = [
   "single",
   "pair",
@@ -182,8 +196,9 @@ export class PublicMemory {
   private readonly total: number;
   private readonly holdCache = new Map<number, number>();
   private readonly bombCache = new Map<number, number>();
-  /** 各家在对方持牌时过掉的牌型 → 其中最小的比较值。 */
-  private readonly passes = new Map<string, number>();
+  private readonly beatCache = new Map<number, number>();
+  /** 各家在对方持牌时过掉的牌型中最小的比较值，按 座位 * 16 + 牌型 存放；99 为没有。 */
+  private readonly passes = new Uint8Array(64).fill(99);
   private readonly publicActions: readonly PublicActionProjection[];
   private readonly refined = new Map<number, number>();
   private readonly odds = new Map<Seat, SeatOdds>();
@@ -228,6 +243,7 @@ export class PublicMemory {
 
   private recordPasses(actions: readonly PublicActionProjection[]): void {
     let holder: Seat | undefined;
+    let shown: PublicActionProjection | undefined;
     let play: Play | undefined;
     let passes = 0;
     for (const action of [...actions].sort(
@@ -235,18 +251,19 @@ export class PublicMemory {
     )) {
       if (action.type === "play") {
         holder = action.actor;
-        play = publicPlay(action, this.level, this.levelIndex);
+        shown = action;
+        play = undefined;
         passes = 0;
         continue;
       }
       passes += 1;
-      if (!holder || !play || passes > 3) continue;
-      if (action.actor === PARTNER[holder] || isBombType(play.type)) continue;
-      const key = `${action.actor}:${play.type}`;
-      this.passes.set(
-        key,
-        Math.min(this.passes.get(key) ?? Infinity, play.strength),
-      );
+      if (!holder || !shown?.patternType || passes > 3) continue;
+      if (action.actor === PARTNER[holder] || isBombType(shown.patternType))
+        continue;
+      play ??= publicPlay(shown, this.level, this.levelIndex);
+      if (!play) continue;
+      const key = passKey(action.actor, play.type);
+      this.passes[key] = Math.min(this.passes[key], play.strength);
     }
   }
 
@@ -259,8 +276,7 @@ export class PublicMemory {
 
   /** 该家是否曾对同牌型、不更大的牌选择过牌。 */
   passedOn(seat: Seat, play: Play): boolean {
-    const lowest = this.passes.get(`${seat}:${play.type}`);
-    return lowest !== undefined && lowest <= play.strength;
+    return this.passes[passKey(seat, play.type)] <= play.strength;
   }
 
   /** 其他三家，从下家起按出牌顺序。 */
@@ -406,6 +422,16 @@ export class PublicMemory {
   private uniformBeats(seat: Seat, play: Play): number {
     const hand = this.seatCards(seat);
     if (isBombType(play.type) || hand < play.size) return 0;
+    const key = (hand * 16 + TYPE_CODE[play.type]) * 32 + play.strength;
+    let chance = this.beatCache.get(key);
+    if (chance === undefined) {
+      chance = this.beatChance(seat, hand, play);
+      this.beatCache.set(key, chance);
+    }
+    return chance;
+  }
+
+  private beatChance(seat: Seat, hand: number, play: Play): number {
     if (play.type === "single") {
       let higher =
         this.levelIndex >= 0 && play.strength < 15 ? this.unseen.wilds : 0;

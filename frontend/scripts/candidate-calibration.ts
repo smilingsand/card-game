@@ -37,7 +37,7 @@ const from = Number(option("from", "0"));
 const lines = readFileSync(option("in", ""), "utf8").trimEnd().split("\n");
 const baseline = { ...DEFAULT_PARAMETERS, worlds: 0 };
 const onlyNet = { ...baseline, worlds: 40, valueWeight: 1, playoutWeight: 0, priorWeight: 0 };
-const playout = new Playout(DEFAULT_PARAMETERS);
+const playout = new Playout();
 const guesses = ["评估公式", "简化推演", "终局估值"] as const;
 interface Row {
   readonly cards: number;

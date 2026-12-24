@@ -74,14 +74,6 @@ export interface TacticalParameters {
   readonly playoutWeight: number;
   /** 头游本身（相对于升级数）的额外权重。 */
   readonly headBonus: number;
-  /** 推演中各家用炸弹拦截的意愿：对手剩 5 张内 / 10 张内 / 自己手数少 / 平时。 */
-  readonly simBombUrgent: number;
-  readonly simBombNear: number;
-  readonly simBombFew: number;
-  readonly simBombIdle: number;
-  /** 推演中平时愿意用大牌压、愿意拆牌压的程度。 */
-  readonly simControl: number;
-  readonly simSplit: number;
 }
 
 export const DEFAULT_PARAMETERS: TacticalParameters = {
@@ -129,10 +121,4 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   valueWeight: 1,
   playoutWeight: 0.4,
   headBonus: 1,
-  simBombUrgent: 0.95,
-  simBombNear: 0.55,
-  simBombFew: 0.5,
-  simBombIdle: 0.08,
-  simControl: 0.5,
-  simSplit: 0.3,
 };

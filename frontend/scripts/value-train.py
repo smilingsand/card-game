@@ -24,9 +24,11 @@ ap.add_argument("--pair-weight", type=float, default=2.0)
 ap.add_argument("--rate", type=float, default=1.5e-3)
 ap.add_argument("--decay", type=float, default=0.02, help="权重衰减（乘以学习率）")
 ap.add_argument("--init", default="")
+ap.add_argument("--seed", type=int, default=1)
+ap.add_argument("--share", type=float, default=1.0, help="只用这一比例的分叉组训练，画学习曲线用")
 a = ap.parse_args()
 F = a.features
-rng = np.random.default_rng(1)
+rng = np.random.default_rng(a.seed)
 
 
 def load(prefix):
@@ -51,11 +53,13 @@ for prefix in a.pairs:
     base += group.max() + 1
 px = np.concatenate(parts); py = np.concatenate(labels); group = np.concatenate(marks)
 del parts
-_, group, sizes = np.unique(group, return_inverse=True, return_counts=True)
+_, first_row, group, sizes = np.unique(group, return_index=True, return_inverse=True, return_counts=True)
+local_mark = py[first_row, 3].astype(np.int64)
 starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
 pt = target(py).astype(np.float32)
-order = rng.permutation(len(sizes))
-held, used = order[: len(sizes) // 10], order[len(sizes) // 10 :]
+# 每个文件内每十组取一组验证；数据变多时旧的验证组不变，结果可前后比较。
+held, used = np.flatnonzero(local_mark % 10 == 9), np.flatnonzero(local_mark % 10 != 9)
+used = used[rng.random(len(used)) < a.share]
 rows_of = lambda groups: np.concatenate([np.arange(starts[g], starts[g] + sizes[g]) for g in groups])
 
 

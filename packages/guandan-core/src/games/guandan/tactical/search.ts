@@ -16,7 +16,9 @@ import {
 import {
   Dice,
   Playout,
+  PLAYOUT_POLICY,
   splitHand,
+  type PlayoutPolicy,
   type PlayoutStart,
   type SplitHand,
 } from "./playout";
@@ -72,7 +74,7 @@ export function searchOptions(
   const dice = new Dice(seedOf(options, context));
   const deal = createDealer(memory, seats, counts, dice);
   const valuer = new WorldValuer(options, context);
-  const simulator = new Simulator(options, context, settings);
+  const simulator = new Simulator(options, context);
   const worlds = Math.max(1, settings.worlds);
   for (let world = 0; world < worlds; world += 1) {
     const others = deal().map((model) => ({
@@ -95,18 +97,19 @@ export function searchOptions(
   return totals;
 }
 
-/** 每副假设的牌、每种候选用简化打法打完的次数。 */
+/** 运行时每副假设的牌、每种候选用简化打法打完的次数。 */
 const PLAYOUT_RUNS = 2;
 
 /** 用简化打法把每种候选打完；训练脚本也用它，保证输入一致。 */
 export class Simulator {
   private readonly own: readonly SplitHand[];
   private readonly starts: readonly PlayoutStart[];
-  private readonly playout: Playout;
+  private playout: Playout;
   constructor(
     options: readonly SearchOption[],
     context: SearchContext,
-    settings: TacticalParameters,
+    private readonly runs = PLAYOUT_RUNS,
+    policy = PLAYOUT_POLICY,
   ) {
     const { evaluator, levelIndex } = context;
     this.own = options.map((option) =>
@@ -115,7 +118,12 @@ export class Simulator {
       ),
     );
     this.starts = options.map((option) => startAfter(option, context));
-    this.playout = new Playout(settings);
+    this.playout = new Playout(policy);
+  }
+
+  /** 换一套打法数值，供离线调参使用。 */
+  use(policy: PlayoutPolicy): void {
+    this.playout = new Playout(policy);
   }
 
   run(
@@ -127,12 +135,12 @@ export class Simulator {
     const hands = [this.own[index], ...others.map(({ split }) => split)];
     let swing = 0;
     let head = 0;
-    for (let run = 0; run < PLAYOUT_RUNS; run += 1) {
+    for (let run = 0; run < this.runs; run += 1) {
       const result = this.playout.run(hands, this.starts[index], dice);
       swing += result;
       head += Math.sign(result);
     }
-    return { swing: swing / PLAYOUT_RUNS, head: head / PLAYOUT_RUNS };
+    return { swing: swing / this.runs, head: head / this.runs };
   }
 }
 

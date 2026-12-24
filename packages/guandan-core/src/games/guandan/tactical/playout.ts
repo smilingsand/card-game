@@ -7,7 +7,6 @@
  */
 import type { PatternType } from "../patterns";
 import type { PlanGroup } from "./hand-planner";
-import type { TacticalParameters } from "./parameters";
 import type { Play } from "./public-memory";
 
 export const SINGLE = 0;
@@ -27,9 +26,76 @@ export const TYPE_CODE: Readonly<Record<PatternType, number>> = {
   "straight-flush": BOMB,
   "four-jokers": BOMB,
 };
-const TYPE_SIZE = [1, 2, 3, 5, 6, 6, 5];
-/** 领牌时的偏好：数值越小越先出；长牌型先走，小牌先走。 */
-const LEAD_BIAS = [0, 0, 0.5, -2, -2.5, -3, -2];
+export const TYPE_SIZE = [1, 2, 3, 5, 6, 6, 5];
+
+/**
+ * 简化打法的全部数值。由 frontend/scripts/playout-tune.ts 调出：用分叉牌谱，
+ * 使推演结果最能预测“候选之间的真实差别”。
+ */
+export interface PlayoutPolicy {
+  /** 领牌偏好（单、对、三、三带二、连对、钢板、顺子）：越小越先出。 */
+  readonly leadBias: readonly number[];
+  readonly leadNoise: number;
+  /** 对手正好剩这么多张时，领这种牌型的扣分：单张（随牌力减少）/ 其他。 */
+  readonly leadFeedSingle: number;
+  readonly leadFeedOther: number;
+  /** 牌型比对手剩牌还长、对手压不了时的加分；队友正好能走时的加分。 */
+  readonly leadLong: number;
+  readonly leadMate: number;
+  /** 各牌型多大才算“多半收得回牌权”。 */
+  readonly control: readonly number[];
+  /** 弱牌不超过这么多手（有炸弹时多一手）就先出最强的牌。 */
+  readonly finishWeak: number;
+  /** 队友持牌：剩牌不超过它就让路；桌面牌力到它就不接；自己接牌的上限；接长牌型的概率。 */
+  readonly mateFew: number;
+  readonly mateStrength: number;
+  readonly mateValue: number;
+  readonly mateLong: number;
+  /** 对手持牌：对手剩牌、自己手数到这个程度就用大牌压；否则按概率。 */
+  readonly pressCards: number;
+  readonly pressGroups: number;
+  readonly pressStrength: number;
+  readonly pressChance: number;
+  /** 用炸弹的概率：对手剩牌紧急 / 较近 / 自己手数少 / 平时，及前两档的界线。 */
+  readonly bombUrgent: number;
+  readonly bombNear: number;
+  readonly bombFew: number;
+  readonly bombIdle: number;
+  readonly urgentCards: number;
+  readonly nearCards: number;
+  /** 拆牌跟：较近时、平时的概率，以及拆对子当单张出的最低牌力。 */
+  readonly splitNear: number;
+  readonly splitIdle: number;
+  readonly splitSingle: number;
+}
+
+export const PLAYOUT_POLICY: PlayoutPolicy = {
+  leadBias: [1.5, -3, 0.5, -2, -2.5, -4.5, -2],
+  leadNoise: 1.5,
+  leadFeedSingle: 40,
+  leadFeedOther: 8,
+  leadLong: 7,
+  leadMate: 20,
+  control: [15, 13.25, 12.25, 14.5, 14, 10, 13.5],
+  finishWeak: -0.5,
+  mateFew: 2.5,
+  mateStrength: 11,
+  mateValue: 13,
+  mateLong: 0.2,
+  pressCards: 13.5,
+  pressGroups: 6.5,
+  pressStrength: 13,
+  pressChance: 1,
+  bombUrgent: 0.95,
+  bombNear: 0.55,
+  bombFew: 0.7,
+  bombIdle: 0.08,
+  urgentCards: 5,
+  nearCards: 11.5,
+  splitNear: 0.7,
+  splitIdle: 0.5,
+  splitSingle: 12,
+};
 
 /** 普通手牌：类型 * 32 + 比较值，三带二另记所带对子的比较值。 */
 export const encode = (type: number, strength: number, pair = 0) =>
@@ -42,7 +108,7 @@ export const bombPower = (type: PatternType, size: number, strength: number) =>
   (type === "four-jokers" ? 100 : type === "straight-flush" ? 55 : size * 10) *
     32 +
   strength;
-const bombSize = (power: number) => {
+export const bombSize = (power: number) => {
   const tier = power >> 5;
   return tier === 100 ? 4 : tier === 55 ? 5 : tier / 10;
 };
@@ -141,7 +207,7 @@ export class Playout {
   private strength = 0;
   private holder = 0;
 
-  constructor(private readonly parameters: TacticalParameters) {}
+  constructor(private readonly policy: PlayoutPolicy = PLAYOUT_POLICY) {}
 
   /** 打完一局，返回自己一方的升级数：赢为 1–3，输为 −1 至 −3。 */
   run(hands: readonly SplitHand[], start: PlayoutStart, dice: Dice): number {
@@ -206,6 +272,11 @@ export class Playout {
     return left < right ? left : right;
   }
 
+  /** 与“多半收得回牌权”的门槛相比高出多少；负数表示弱牌。 */
+  private margin(group: number): number {
+    return groupStrength(group) - this.policy.control[groupType(group)];
+  }
+
   private playGroup(seat: number, index: number): void {
     const group = this.groups[seat][index];
     this.groups[seat].splice(index, 1);
@@ -227,6 +298,7 @@ export class Playout {
     const bombs = this.bombs[seat];
     if (groups.length === 0) return this.playBomb(seat, 0);
     if (groups.length === 1) return this.playGroup(seat, 0);
+    const p = this.policy;
     const foe = this.nearestFoe(seat);
     const mate = this.cards[seat ^ 2];
     // 只剩一手弱牌时，先出收得回来的大牌，最后走弱牌。
@@ -234,14 +306,14 @@ export class Playout {
     let strongest = 0;
     let strongestAt = 0;
     for (let index = 0; index < groups.length; index += 1) {
-      const margin = controlMargin(groups[index]);
+      const margin = this.margin(groups[index]);
       if (margin < 0) weak += 1;
       if (index === 0 || margin > strongest) {
         strongest = margin;
         strongestAt = index;
       }
     }
-    if (weak <= 1 + Math.min(1, bombs.length) && strongest >= 0)
+    if (weak <= p.finishWeak + Math.min(1, bombs.length) && strongest >= 0)
       return this.playGroup(seat, strongestAt);
     let best = Infinity;
     let choice = 0;
@@ -249,10 +321,15 @@ export class Playout {
       const type = groupType(groups[index]);
       const strength = groupStrength(groups[index]);
       const size = TYPE_SIZE[type];
-      let score = strength + LEAD_BIAS[type] + dice.next() * 1.5;
-      if (size === foe) score += type === SINGLE ? 40 - 2 * strength : 14;
-      else if (size > foe) score -= 4;
-      if (mate === size && foe > size) score -= 20;
+      let score =
+        strength + p.leadBias[type] + dice.next() * p.leadNoise;
+      if (size === foe)
+        score +=
+          type === SINGLE
+            ? Math.max(0, p.leadFeedSingle - 2 * strength)
+            : p.leadFeedOther;
+      else if (size > foe) score -= p.leadLong;
+      if (mate === size && foe > size) score -= p.leadMate;
       if (score < best) {
         best = score;
         choice = index;
@@ -265,7 +342,7 @@ export class Playout {
   private follow(seat: number, dice: Dice): boolean {
     const groups = this.groups[seat];
     const bombs = this.bombs[seat];
-    const { type, strength, holder, parameters: p } = this;
+    const { type, strength, holder, policy: p } = this;
     const size = type === BOMB ? 0 : TYPE_SIZE[type];
     // 同牌型最小的更大牌（各手牌已按类型、大小排好）。
     let found = -1;
@@ -282,10 +359,12 @@ export class Playout {
       return true;
     }
     if (holder === (seat ^ 2)) {
-      if (this.cards[holder] === 0 || this.cards[holder] <= 4) return false;
-      if (found < 0 || strength >= 11) return false;
+      if (this.cards[holder] === 0 || this.cards[holder] <= p.mateFew)
+        return false;
+      if (found < 0 || strength >= p.mateStrength) return false;
       const value = groupStrength(groups[found]);
-      if (value > 13 || (type > FULL && dice.next() < 0.6)) return false;
+      if (value > p.mateValue || (type > FULL && dice.next() >= p.mateLong))
+        return false;
       this.playGroup(seat, found);
       return true;
     }
@@ -295,13 +374,13 @@ export class Playout {
         ? this.cards[holder ^ 2] || 99
         : Math.min(foeCards, this.cards[holder ^ 2] + 4 || 99);
     if (found >= 0) {
-      const margin = controlMargin(groups[found]);
+      const margin = this.margin(groups[found]);
       if (
         margin < 0 ||
-        danger <= 12 ||
-        groups.length <= 5 ||
-        strength >= 13 ||
-        dice.next() < p.simControl
+        danger <= p.pressCards ||
+        groups.length <= p.pressGroups ||
+        strength >= p.pressStrength ||
+        dice.next() < p.pressChance
       ) {
         this.playGroup(seat, found);
         return true;
@@ -313,13 +392,13 @@ export class Playout {
       const will =
         rest <= 1
           ? 1
-          : danger <= 5
-            ? p.simBombUrgent
-            : danger <= 10
-              ? p.simBombNear
+          : danger <= p.urgentCards
+            ? p.bombUrgent
+            : danger <= p.nearCards
+              ? p.bombNear
               : rest <= bombs.length + 2
-                ? p.simBombFew
-                : p.simBombIdle;
+                ? p.bombFew
+                : p.bombIdle;
       if (dice.next() >= will) return false;
       this.playBomb(seat, index);
       return true;
@@ -332,8 +411,13 @@ export class Playout {
     const { type, strength } = this;
     if (type > FULL) return false;
     const groups = this.groups[seat];
+    const p = this.policy;
     const will =
-      danger <= 6 ? 1 : danger <= 12 ? 0.7 : this.parameters.simSplit;
+      danger <= p.urgentCards + 1
+        ? 1
+        : danger <= p.nearCards + 2
+          ? p.splitNear
+          : p.splitIdle;
     if (dice.next() >= will) return false;
     for (let index = 0; index < groups.length; index += 1) {
       const group = groups[index];
@@ -341,7 +425,8 @@ export class Playout {
       const from = groupType(group);
       if (value <= strength) continue;
       if (type === SINGLE) {
-        if ((from !== PAIR && from !== TRIPLE) || value < 12) continue;
+        if ((from !== PAIR && from !== TRIPLE) || value < p.splitSingle)
+          continue;
         groups.splice(index, 1);
         insert(groups, encode(from - 1, value));
       } else if (type === PAIR) {
@@ -368,11 +453,6 @@ export class Playout {
     return false;
   }
 }
-
-/** 与“大概率收得回牌权”的门槛相比高出多少；负数表示弱牌。 */
-const CONTROL = [15, 14, 13, 13, 11, 10, 12];
-const controlMargin = (group: number) =>
-  groupStrength(group) - CONTROL[groupType(group)];
 
 function copyInto(target: number[], source: readonly number[]): void {
   target.length = source.length;

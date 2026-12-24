@@ -25,7 +25,7 @@ const option = (name: string, fallback: string) =>
 const runs = Number(option("runs", "20"));
 const lines = readFileSync(option("in", ""), "utf8").trimEnd().split("\n");
 const rows: { cards: number; guess: number; actual: number }[] = [];
-const playout = new Playout(DEFAULT_PARAMETERS);
+const playout = new Playout();
 let spent = 0;
 for (const line of lines.slice(0, Number(option("games", "300")))) {
   const log = JSON.parse(line) as GameLog;

@@ -1,10 +1,10 @@
 /**
- * 分叉对局：主线用当前策略打；随机挑几个局面，让前几名候选各走一步，再由基准策略用同一副真实牌打完。
+ * 分叉对局：主线用当前策略打；随机挑几个局面，让前几名候选各走一步，再用同一副真实牌打完。
  * 同组各行只差这一步，标签的差别就是候选之间的真实差别，是训练“候选差异”的主要数据。
- * 用法：npx vite-node --script value-branch.ts -- --start=种子 --games=n --out=前缀 [--parameters=主线参数]
+ * 用法：npx vite-node --script value-branch.ts -- --start=种子 --games=n --out=牌谱 [--parameters=主线参数]
  *   [--main=主线策略的打包文件，缺省用当前源码]（改了输入、旧权重不能用时，主线仍可用旧版本打）
- *   [--points=3] [--width=4] [--keep=0.2]
- * 输出：前缀.jsonl（牌谱：主线动作与各分叉的候选、结果，可重新提取输入）、前缀-p（分叉行，同组相邻、组号相同）与前缀-r（各分支后续局面的普通行）。
+ *   [--points=8] [--width=4] [--least=40] [--priority=low|normal] [--finish=formula|main]
+ * 输出每行一局：主线动作与各分叉的候选、结果；训练输入用 value-dump.ts 提取，改了输入不必重打。
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { constants, setPriority } from "node:os";
@@ -19,18 +19,19 @@ import { DEFAULT_PARAMETERS } from "../../packages/guandan-core/src/games/guanda
 import * as tacticalBot from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
 import { dealOf, encodeAction, Table } from "./value-log";
 import { deviate, generator } from "./value-random";
-import { RowWriter } from "./value-rows";
 
-setPriority(constants.priority.PRIORITY_LOW);
 const { rankTacticalActions } = tacticalBot;
 type TacticalDecision = tacticalBot.TacticalDecision;
+type TacticalView = tacticalBot.TacticalView;
 const option = (name: string, fallback: string) =>
   process.argv.find((item) => item.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
+if (option("priority", "low") === "low") setPriority(constants.priority.PRIORITY_LOW);
 const start = Number(option("start", "12000000"));
 const games = Number(option("games", "100"));
-const points = Number(option("points", "3"));
+const points = Number(option("points", "8"));
 const width = Number(option("width", "4"));
-const keep = Number(option("keep", "0.2"));
+/** 四家剩牌总数不超过它的局面不取：那里由残局精算负责。 */
+const least = Number(option("least", "40"));
 const file = option("parameters", "");
 const main = {
   ...DEFAULT_PARAMETERS,
@@ -44,10 +45,15 @@ const { rankTacticalDecisions } = mainModule
     >)
   : tacticalBot;
 const baseline = { ...DEFAULT_PARAMETERS, worlds: 0 };
-const pairs = new RowWriter(`${option("out", "branch")}-p`);
-const rest = new RowWriter(`${option("out", "branch")}-r`);
+/** 挑候选用的推演：不加先验，先验由 pickCandidates 另加。 */
+const judge = { ...main, worlds: 24, priorWeight: 0 };
+/** 分叉之后四家用的打法：缺省为只用公式（快）；--finish=main 改用主线版本，学到的是对强打法的估值。 */
+const follow =
+  option("finish", "formula") === "main"
+    ? (view: TacticalView) => rankTacticalDecisions(view, main, 1)
+    : (view: TacticalView) => rankTacticalActions(view, baseline, 1);
 let group = 0;
-const logFile = `${option("out", "branch")}.jsonl`;
+const logFile = option("out", "branch.jsonl");
 writeFileSync(logFile, "");
 interface Branch {
   readonly at: number;
@@ -60,38 +66,54 @@ const step = (table: Table, action: TurnAction) => {
   table.advance(action, result.state);
 };
 
-/** 首选必入，其余按得分软抽样；过牌有就放进来。 */
-function pickCandidates(ranked: readonly TacticalDecision[], random: () => number) {
-  const picked = [ranked[0]];
-  const left = ranked.slice(1);
-  const pass = left.findIndex((item) => item.action.type === "pass");
-  if (pass >= 0) picked.push(...left.splice(pass, 1));
-  while (picked.length < width && left.length > 0) {
-    const weights = left.map((item) => Math.exp((item.score - ranked[0].score) / 0.8));
+const actionKey = (action: TurnAction) =>
+  action.type === "pass" ? "pass" : [...action.cardIds].sort().join();
+
+/**
+ * 选出要打完的候选：公式首选、主线版本按两种先验权重各自最看好的、当前源码里的新网络最看好的，
+ * 其余在公式靠前的几手里随机补足。
+ * 推演看好的必须入选：估值偶尔会高估公式不看好的出法，只有真打过才能纠正。
+ */
+function pickCandidates(table: Table, random: () => number): readonly TacticalDecision[] {
+  const view = table.view();
+  if (Object.values(view.remainingCardCounts).reduce((sum, count) => sum + count, 0) <= least)
+    return [];
+  const ranked = rankTacticalActions(view, baseline, 9);
+  if (ranked.length < 2 || ranked[0].score >= 10) return [];
+  const picked = new Map([[actionKey(ranked[0].action), ranked[0]]]);
+  const priors = new Map(ranked.map((item) => [actionKey(item.action), item.score]));
+  const nominate = (searched: readonly TacticalDecision[], weight: number) => {
+    const total = (item: TacticalDecision) =>
+      item.score + weight * Math.min(12, priors.get(actionKey(item.action)) ?? -8);
+    const best = searched.reduce((left, right) => (total(right) > total(left) ? right : left));
+    picked.set(actionKey(best.action), best);
+  };
+  const searched = rankTacticalDecisions(view, judge);
+  nominate(searched, 1);
+  nominate(searched, 0.35);
+  if (mainModule) nominate(tacticalBot.rankTacticalDecisions(view, judge), 0.35);
+  const left = ranked.filter((item) => !picked.has(actionKey(item.action)));
+  while (picked.size < width && left.length > 0) {
+    const weights = left.map((item) => Math.exp((item.score - ranked[0].score) / 2));
     let mark = random() * weights.reduce((sum, value) => sum + value, 0);
     let index = 0;
     while (index < left.length - 1 && (mark -= weights[index]) > 0) index += 1;
-    picked.push(...left.splice(index, 1));
+    const [item] = left.splice(index, 1);
+    picked.set(actionKey(item.action), item);
   }
-  return picked;
+  return [...picked.values()];
 }
 
 function branch(table: Table, at: number, random: () => number): Branch | undefined {
-  const ranked = rankTacticalActions(table.view(), baseline, 9);
-  if (ranked.length < 2 || ranked[0].score >= 10) return undefined;
+  const picked = pickCandidates(table, random);
+  if (picked.length < 2) return undefined;
   group += 1;
   const result: Branch = { at, options: [] };
-  for (const { action } of pickCandidates(ranked, random)) {
+  for (const { action } of picked) {
     const side = table.fork();
-    pairs.add(side, action);
     step(side, action);
-    while (!side.state.completed) {
-      const next = rankTacticalActions(side.view(), baseline, 1)[0].action;
-      if (random() < keep) rest.add(side, next);
-      step(side, next);
-    }
-    pairs.finish(side.state.finished, group);
-    rest.finish(side.state.finished, group);
+    while (!side.state.completed)
+      step(side, follow(side.view())[0].action);
     result.options.push({ action: encodeAction(action, table), finish: side.state.finished });
   }
   return result;
@@ -117,8 +139,6 @@ for (let seed = start; seed < start + games; seed += 1) {
   }
   appendFileSync(logFile, `${JSON.stringify({ seed, actions, branches })}\n`);
 }
-pairs.close();
-rest.close();
 console.log(
-  `${games} 局 ${group} 组 ${pairs.total}+${rest.total} 行，每局 ${((performance.now() - began) / games).toFixed(1)} 毫秒`
+  `${games} 局 ${group} 组，每局 ${((performance.now() - began) / games).toFixed(1)} 毫秒`
 );

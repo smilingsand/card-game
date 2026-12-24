@@ -27,6 +27,12 @@ import { swingFor, type Table } from "./value-log";
 
 export const ROW = VALUE_FEATURE_COUNT + WORLD_FEATURE_COUNT;
 
+/**
+ * 训练时简化推演的次数。运行时要对几十副假设的牌取平均，随机误差很小；训练行只有一副牌，
+ * 次数太少会让网络低估推演结果的作用。
+ */
+const TRAINING_RUNS = 16;
+
 /** 当前行动者做出 action 之后的局面。 */
 export function describe(table: Table, action: TurnAction, seed = 1): Float32Array {
   const row = new Float32Array(ROW);
@@ -54,11 +60,11 @@ export function describe(table: Table, action: TurnAction, seed = 1): Float32Arr
     const model = createHandModel(table.hand(TURN_ORDER[(self + offset) % 4]), table.level);
     return { model, split: quickSplit(model, levelIndex) };
   });
-  const outcome = new Simulator([{ play, after: hand, prior }], context, DEFAULT_PARAMETERS).run(
-    0,
-    others,
-    seed
-  );
+  const outcome = new Simulator(
+    [{ play, after: hand, prior }],
+    context,
+    TRAINING_RUNS
+  ).run(0, others, seed);
   fillWorld(row, VALUE_FEATURE_COUNT, others, play ?? current!, outcome, levelIndex);
   return row;
 }
