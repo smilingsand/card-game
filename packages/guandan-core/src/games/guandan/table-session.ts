@@ -42,6 +42,7 @@ import {
   TABLE_STRATEGIES,
   type TableStrategyId,
 } from "./table-strategies";
+import { projectPublicActions } from "./public-action-projection";
 import type { TurnAction, TurnResult, TurnState } from "./turns";
 import type { StrategyMatchContext } from "./bot-view";
 
@@ -584,6 +585,32 @@ export function describeTribute(
   return `${SEAT_NAMES[from]}贡${face(cardId)}${
     returned ? `，${SEAT_NAMES[to]}还${face(returned.cardId)}` : ""
   }`;
+}
+
+/**
+ * 抗贡理由：“南家大王，北家大王”或“西家两个大王”，规则要求公开。
+ * 大王可能已经打出，所以手牌里没有时到公开出牌记录里找，保证整局文字不变。
+ */
+export function describeAntiTribute(session: TableSession): string {
+  const { proof } = session.match.tributePlan;
+  const played = projectPublicActions(
+    session.game.publicEvents,
+    session.game.cardsById,
+  );
+  const holders = proof.map(
+    (cardId) =>
+      (Object.keys(SEAT_NAMES) as (keyof typeof SEAT_NAMES)[]).find((seat) =>
+        session.game.state.hands[seat].includes(cardId),
+      ) ??
+      played.find(({ cards }) => cards.some(({ id }) => id === cardId))?.actor,
+  );
+  return [...new Set(holders)]
+    .flatMap((seat) => (seat ? [seat] : []))
+    .map((seat) => {
+      const both = holders.every((holder) => holder === seat);
+      return `${SEAT_NAMES[seat]}${both ? "两个" : ""}大王`;
+    })
+    .join("，");
 }
 
 /** 南家需要交贡时返回所有同为最大且非红桃级牌的可选实体牌。 */

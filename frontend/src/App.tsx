@@ -22,6 +22,7 @@ import {
 import {
   applyTableSessionAction,
   createTableSession,
+  describeAntiTribute,
   describeTribute,
   getSouthReturnChoices,
   getSouthTributeChoices,
@@ -93,19 +94,6 @@ const seatShortName: Record<Seat, string> = {
 
 function levelTeam(seat: Seat): "northSouth" | "eastWest" {
   return seat === "north" || seat === "south" ? "northSouth" : "eastWest";
-}
-
-function antiTributeReason(game: TableGame, proof: readonly string[]): string {
-  const counts = new Map<Seat, number>();
-  for (const cardId of proof) {
-    const seat = (["east", "south", "west", "north"] as const).find((candidate) =>
-      game.state.hands[candidate].includes(cardId)
-    );
-    if (seat) counts.set(seat, (counts.get(seat) ?? 0) + 1);
-  }
-  return [...counts]
-    .map(([seat, count]) => `${seatShortName[seat]}${count === 2 ? "两个" : "一个"}大王`)
-    .join("，");
 }
 
 function newSeed(): number {
@@ -359,13 +347,12 @@ function SoloApp({
     game.state.current === HUMAN_SEAT &&
     !game.state.completed;
   const activeLevelTeam = levelTeam(session.match.previousFinish?.[0] ?? session.match.leader);
-  const antiTributeProof = antiTributeReason(game, session.match.tributePlan.proof);
   const tributeHint = (() => {
     if (winner) return "整场比赛结束。";
     if (roundOver) return "本局结束。";
     if (!session.match.previousFinish) return "首局由南家先出";
     if (session.match.tributePlan.antiTribute)
-      return `本局抗贡，无需进贡${antiTributeProof ? `（${antiTributeProof}）` : ""}`;
+      return `本局抗贡，无需进贡（${describeAntiTribute(session)}）`;
     if (awaitingSouthTribute) return "请你（南家）上贡";
     if (awaitingSouthReturn) return "请你（南家）还贡";
     const next = session.match.tributePlan.obligations.find(
@@ -374,7 +361,7 @@ function SoloApp({
     return next ? `请${seatShortName[next.from]}上贡` : "下一局已准备完成";
   })();
   const tributeSummary = session.match.tributePlan.antiTribute
-    ? ["抗贡"]
+    ? [`抗贡：${describeAntiTribute(session)}`]
     : session.match.tributePlan.obligations.map((item) => describeTribute(session, item));
   const displayedFinish = session.match.currentFinish ?? session.match.previousFinish;
 

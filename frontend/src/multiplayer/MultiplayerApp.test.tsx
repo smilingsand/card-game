@@ -830,6 +830,8 @@ describe("多人前端", () => {
     vi.mocked(client.getRoom).mockResolvedValue({ ...startedRoom, viewerSeat: "south" });
     render(<MultiplayerApp client={client} initialRoomId="room-123" onExit={() => undefined} />);
     await screen.findByLabelText("多人牌桌");
+    // 牌桌显示出来时，连接可能还差一步才建立；机器忙时要等一下。
+    await waitFor(() => expect(client.connect).toHaveBeenCalled());
     return () => vi.mocked(client.connect).mock.lastCall![0];
   }
 

@@ -10,6 +10,7 @@ import {
   applyTableSessionAction,
   automatedTributeChoice,
   createTableSession,
+  describeAntiTribute,
   describeTribute,
   getReturnChoices,
   getTributeChoices,
@@ -337,6 +338,66 @@ describe("牌桌事件存档", () => {
     expect(exchanged.match.tributePhase).toBe("ready");
     expect(exchanged.match.submittedReturns).toHaveLength(2);
     expect(exchanged.game.state.hands.south).toHaveLength(27);
+  });
+
+  test("抗贡说明：写明谁有大王；大王打出去以后，理由仍然不变", () => {
+    const finished = ["south", "north"] as const;
+    const sessions = Array.from({ length: 200 }, (_, seed) => {
+      const initial = createTableSession(seed);
+      return prepareNextTableSession(
+        {
+          ...initial,
+          game: {
+            ...initial.game,
+            state: {
+              ...initial.game.state,
+              completed: true as const,
+              finished,
+            },
+          },
+          match: { ...initial.match, currentFinish: finished },
+        },
+        [],
+      );
+    });
+    const holding = (east: number, west: number) => {
+      const found = sessions.find(({ match, game }) => {
+        const count = (seat: "east" | "west") =>
+          match.tributePlan.proof.filter((id) =>
+            game.state.hands[seat].includes(id),
+          ).length;
+        return count("east") === east && count("west") === west;
+      });
+      if (!found) throw new Error("expected an anti-tribute deal");
+      return found;
+    };
+
+    expect(describeAntiTribute(holding(1, 1))).toBe("东家大王，西家大王");
+    expect(describeAntiTribute(holding(0, 2))).toBe("西家两个大王");
+
+    for (const start of [holding(1, 1), holding(2, 0)]) {
+      const reason = describeAntiTribute(start);
+      const { proof } = start.match.tributePlan;
+      let session = start;
+      while (
+        !session.game.state.completed &&
+        Object.values(session.game.state.hands).some((hand) =>
+          hand.some((id) => proof.includes(id)),
+        )
+      ) {
+        const action = chooseTableBotAction(session.game, "tactical-v1");
+        if (!action) throw new Error("expected a bot action");
+        const result = applyTableSessionAction(session, action);
+        if (!result.ok) throw new Error(result.code);
+        session = result.session;
+      }
+      expect(describeAntiTribute(session)).toBe(reason);
+      expect(
+        describeAntiTribute(
+          restoreTableSession(serializeTableSession(session)),
+        ),
+      ).toBe(reason);
+    }
   });
 
   test("贡牌说明：还牌之前只有前半句，还了再补上“谁还了哪张”，双贡各一句", () => {

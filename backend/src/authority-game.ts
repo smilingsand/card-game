@@ -5,6 +5,7 @@ import {
   chooseTableBotAction,
   chooseTableHintAction,
   DEFAULT_TABLE_STRATEGY,
+  describeAntiTribute,
   describeTribute,
   formatInterpretation,
   getReturnChoices,
@@ -252,8 +253,13 @@ function view(
   const submittedObligations = session.match.tributePlan.obligations.filter(
     (obligation) => session.match.submittedTributes.includes(obligation.cardId),
   );
+  // 不带 gameId 的是存档快照，要与已存的逐字一致，所以不加理由。
+  const antiTributeReason =
+    gameId && session.match.tributePlan.antiTribute
+      ? describeAntiTribute(session)
+      : undefined;
   const tributeSummary = session.match.tributePlan.antiTribute
-    ? ["抗贡"]
+    ? [antiTributeReason ? `抗贡：${antiTributeReason}` : "抗贡"]
     : // 贡牌和还牌都是公开的；这里只写交换的牌，不涉及任何人其余的手牌。
       submittedObligations.map((obligation) =>
         describeTribute(session, obligation),
@@ -268,7 +274,7 @@ function view(
         : "即将发下一局。"
       : session.match.previousFinish
         ? session.match.tributePlan.antiTribute
-          ? "本局抗贡，无需进贡"
+          ? `本局抗贡，无需进贡${antiTributeReason ? `（${antiTributeReason}）` : ""}`
           : session.match.tributePhase === "ready"
             ? "下一局已准备完成"
             : "正在准备进贡"

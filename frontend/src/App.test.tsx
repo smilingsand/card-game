@@ -449,6 +449,7 @@ describe("App", () => {
         "完成顺序：北家（机器人）、南家（你）。东家（机器人）、西家（机器人）双下。本局抗贡，无需进贡（西家两个大王）"
       )
     );
+    expect(screen.getByLabelText("赛局记分与贡牌")).toHaveTextContent("抗贡：西家两个大王");
     const scoreTokens = screen.getByLabelText("赛局记分与贡牌").querySelectorAll(".match-token");
     expect(scoreTokens[0]).not.toHaveClass("inactive");
     expect(scoreTokens[1]).toHaveClass("inactive");

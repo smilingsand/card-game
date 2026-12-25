@@ -28,7 +28,7 @@ async function tributeTable(humanSeats, finish, seed = SEED) {
   expect(completed.status).toBe(200);
   const { match } = await table.host.view();
   expect(match.roundNumber).toBe(2);
-  if (seed === SEED) expect(match.tributeSummary).not.toContain("抗贡");
+  if (seed === SEED) expect(match.tributeSummary.join()).not.toContain("抗贡");
   return table;
 }
 
@@ -155,7 +155,7 @@ test("C5 贡牌进行到一半时服务重启，进度不丢、选择不变", as
   await expectPlayable(table);
 }, 30_000);
 
-test("C6 抗贡时没有人需要进贡，直接开打", async () => {
+test("C6 抗贡时没有人需要进贡，全桌看得到是谁的大王，直接开打", async () => {
   const table = await tributeTable(
     ["south", "east"],
     EAST_WEST_WIN,
@@ -163,7 +163,14 @@ test("C6 抗贡时没有人需要进贡，直接开打", async () => {
   );
   for (const player of Object.values(table.players)) {
     const view = await player.view();
-    expect(view.match.tributeSummary).toEqual(["抗贡"]);
+    const reason = expect.stringMatching(
+      /^抗贡：(?:(?:南|北)家两个大王|(?:南家大王，北家大王)|(?:北家大王，南家大王))$/u,
+    );
+    expect(view.match.tributeSummary).toEqual([reason]);
+    const [summary] = view.match.tributeSummary;
+    expect(view.match.tributeHint).toBe(
+      `本局抗贡，无需进贡（${summary.slice("抗贡：".length)}）`,
+    );
     expect(view.tributeWaitingSeats).toBeUndefined();
   }
   await expectPlayable(table);

@@ -139,6 +139,17 @@ async function runDueBot(instance, roomId, cookie, now) {
 function settle() {
   return new Promise((resolve) => setTimeout(resolve, 40));
 }
+/** 等到这类消息收够为止（机器忙时固定等几十毫秒不够），再停一下看有没有多余的。 */
+async function receive(received, type, count = 1, matches = () => true) {
+  await vi.waitFor(
+    () =>
+      expect(
+        received.filter((item) => item.type === type && matches(item)).length,
+      ).toBeGreaterThanOrEqual(count),
+    5_000,
+  );
+  await settle();
+}
 async function openRealtime(instance, roomId, cookie) {
   const response = await instance.dispatchFetch(
     `https://local.test/v1/rooms/${roomId}/realtime`,
@@ -249,7 +260,7 @@ test("P3-11: 五次重启与协议/ACK 混沌保持连续个人重放，且拒�
           payload: { lastEventSequence: 0 },
         }),
       );
-      await settle();
+      await receive(received, "hello.accepted");
       expect(received).toContainEqual(
         expect.objectContaining({ type: "hello.accepted" }),
       );
@@ -275,15 +286,7 @@ test("P3-11: 五次重启与协议/ACK 混沌保持连续个人重放，且拒�
           payload: { lastEventSequence: 0 },
         }),
       );
-      // 机器忙时 30 毫秒不够，所以等到收到为止；再停一下，确认没有多余的消息。
-      await vi.waitFor(
-        () =>
-          expect(received).toContainEqual(
-            expect.objectContaining({ type: "protocol.unsupported" }),
-          ),
-        5_000,
-      );
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await receive(received, "protocol.unsupported");
       // 重新连上时的房间更新通知与协议协商无关。
       expect(received.filter((item) => item.type !== "roomChanged")).toEqual([
         expect.objectContaining({ type: "protocol.unsupported" }),
@@ -313,7 +316,7 @@ test("P3-11: ACK 重复、乱序和缺口重放各五次保持连续且不泄露
         payload: { lastEventSequence: 0 },
       }),
     );
-    await settle();
+    await receive(received, "hello.accepted");
     let expected = 1;
     for (let index = 0; index < 5; index += 1) {
       const command = {
@@ -327,9 +330,9 @@ test("P3-11: ACK 重复、乱序和缺口重放各五次保持连续且不泄露
         },
       };
       socket.send(JSON.stringify(command));
-      await settle();
+      await receive(received, "ack", index * 2 + 1);
       socket.send(JSON.stringify(command));
-      await settle();
+      await receive(received, "ack", index * 2 + 2);
       socket.send(
         JSON.stringify({
           ...command,
@@ -340,7 +343,7 @@ test("P3-11: ACK 重复、乱序和缺口重放各五次保持连续且不泄露
           },
         }),
       );
-      await settle();
+      await receive(received, "command.conflict", index + 1);
       socket.send(
         JSON.stringify({
           type: "resync",
@@ -349,8 +352,14 @@ test("P3-11: ACK 重复、乱序和缺口重放各五次保持连续且不泄露
           payload: { afterEventSequence: Math.max(0, expected - 1) },
         }),
       );
-      await settle();
-      expected += 1;
+      const next = expected + 1;
+      await receive(
+        received,
+        "serverEvent",
+        1,
+        (item) => item.payload.eventSequence === next,
+      );
+      expected = next;
     }
     const acknowledgements = received.filter(
       (message) => message.type === "ack",
