@@ -19,7 +19,11 @@ import {
   strengthOf
 } from "../../packages/guandan-core/src/games/guandan/tactical/hand-model";
 import { DEFAULT_PARAMETERS } from "../../packages/guandan-core/src/games/guandan/tactical/parameters";
-import { Dice, Playout, splitHand } from "../../packages/guandan-core/src/games/guandan/tactical/playout";
+import {
+  Dice,
+  Playout,
+  splitHand
+} from "../../packages/guandan-core/src/games/guandan/tactical/playout";
 import { TURN_ORDER } from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
 import {
   playOf,
@@ -66,7 +70,7 @@ for (const line of lines.slice(from, from + Number(option("games", "300")))) {
     if (!result.ok) throw new Error(result.code);
     table.advance(action, result.state);
   };
-  const stop = Math.floor(((log.seed * 7919) % 1000) / 1000 * log.actions.length);
+  const stop = Math.floor((((log.seed * 7919) % 1000) / 1000) * log.actions.length);
   const prefix = (table: Table) => {
     for (const code of log.actions.slice(0, stop)) step(table, decodeAction(code, table));
     return table;

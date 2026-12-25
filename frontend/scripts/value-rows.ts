@@ -12,7 +12,10 @@ import {
 import { DEFAULT_PARAMETERS } from "../../packages/guandan-core/src/games/guandan/tactical/parameters";
 import { quickSplit } from "../../packages/guandan-core/src/games/guandan/tactical/quick-split";
 import { TURN_ORDER } from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
-import { playOf, prepare } from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
+import {
+  playOf,
+  prepare
+} from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
 import { Simulator } from "../../packages/guandan-core/src/games/guandan/tactical/search";
 import {
   VALUE_FEATURE_COUNT,
@@ -60,11 +63,11 @@ export function describe(table: Table, action: TurnAction, seed = 1): Float32Arr
     const model = createHandModel(table.hand(TURN_ORDER[(self + offset) % 4]), table.level);
     return { model, split: quickSplit(model, levelIndex) };
   });
-  const outcome = new Simulator(
-    [{ play, after: hand, prior }],
-    context,
-    TRAINING_RUNS
-  ).run(0, others, seed);
+  const outcome = new Simulator([{ play, after: hand, prior }], context, TRAINING_RUNS).run(
+    0,
+    others,
+    seed
+  );
   fillWorld(row, VALUE_FEATURE_COUNT, others, play ?? current!, outcome, levelIndex);
   return row;
 }

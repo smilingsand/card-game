@@ -73,8 +73,7 @@ export class Table {
       sequence: this.actions.length,
       actor: action.actor,
       type: action.type,
-      cards:
-        action.type === "pass" ? [] : action.cardIds.map((id) => this.game.cardsById.get(id)!),
+      cards: action.type === "pass" ? [] : action.cardIds.map((id) => this.game.cardsById.get(id)!),
       ...(action.type === "play" ? { patternType: action.interpretation.type } : {})
     });
     this.state = state;

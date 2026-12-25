@@ -15,9 +15,16 @@ import {
   strengthOf
 } from "../../packages/guandan-core/src/games/guandan/tactical/hand-model";
 import { DEFAULT_PARAMETERS } from "../../packages/guandan-core/src/games/guandan/tactical/parameters";
-import { Dice, Playout, splitHand } from "../../packages/guandan-core/src/games/guandan/tactical/playout";
+import {
+  Dice,
+  Playout,
+  splitHand
+} from "../../packages/guandan-core/src/games/guandan/tactical/playout";
 import { TURN_ORDER } from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
-import { playOf, prepare } from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
+import {
+  playOf,
+  prepare
+} from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
 import { dealOf, decodeAction, swingFor, Table, type GameLog } from "./value-log";
 
 const option = (name: string, fallback: string) =>
@@ -73,7 +80,9 @@ for (const line of lines.slice(0, Number(option("games", "300")))) {
     table.advance(action, result.state);
   });
 }
-console.log(`局面 ${rows.length}，单次推演 ${((spent / rows.length / runs) * 1000).toFixed(1)} 微秒`);
+console.log(
+  `局面 ${rows.length}，单次推演 ${((spent / rows.length / runs) * 1000).toFixed(1)} 微秒`
+);
 for (const [low, high] of [
   [22, 27],
   [16, 21],

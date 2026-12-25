@@ -12,7 +12,10 @@ export function generator(seed: number): () => number {
 }
 
 /** 一半按得分软选择（像是合理的另一种打法），一半在前八名里均匀选。 */
-export function deviate(ranked: readonly TacticalDecision[], random: () => number): TacticalDecision {
+export function deviate(
+  ranked: readonly TacticalDecision[],
+  random: () => number
+): TacticalDecision {
   if (random() < 0.5) return ranked[Math.floor(random() * ranked.length)];
   const weights = ranked.map((item) => Math.exp((item.score - ranked[0].score) / 0.5));
   let left = random() * weights.reduce((sum, value) => sum + value, 0);

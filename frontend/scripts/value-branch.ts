@@ -118,8 +118,7 @@ function branch(table: Table, at: number, random: () => number): Branch | undefi
   for (const { action } of picked) {
     const side = table.fork();
     step(side, action);
-    while (!side.state.completed)
-      step(side, follow(side.view())[0].action);
+    while (!side.state.completed) step(side, follow(side.view())[0].action);
     result.options.push({ action: encodeAction(action, table), finish: side.state.finished });
   }
   return result;

@@ -22,7 +22,10 @@ import {
 import { TURN_ORDER } from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
 import { quickSplit } from "../../packages/guandan-core/src/games/guandan/tactical/quick-split";
 import { Simulator } from "../../packages/guandan-core/src/games/guandan/tactical/search";
-import { playOf, prepare } from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
+import {
+  playOf,
+  prepare
+} from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
 import type { WorldHand } from "../../packages/guandan-core/src/games/guandan/tactical/world-features";
 import { dealOf, decodeAction, swingFor, Table } from "./value-log";
 

@@ -18,7 +18,10 @@ import {
 import { DEFAULT_PARAMETERS } from "../../packages/guandan-core/src/games/guandan/tactical/parameters";
 import { Dice } from "../../packages/guandan-core/src/games/guandan/tactical/playout";
 import { Simulator } from "../../packages/guandan-core/src/games/guandan/tactical/search";
-import { playOf, prepare } from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
+import {
+  playOf,
+  prepare
+} from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
 import {
   VALUE_FEATURE_COUNT,
   ValueFeatures
@@ -116,8 +119,7 @@ for (const line of readFileSync(option("in", ""), "utf8").trimEnd().split("\n"))
   };
   const table = new Table(createTableGame(log.seed, dealOf(log.seed)) as TableGame);
   log.actions.forEach((code, index) => {
-    for (const branch of log.branches)
-      if (branch.at === index) write(table, branch, (group += 1));
+    for (const branch of log.branches) if (branch.at === index) write(table, branch, (group += 1));
     const action = decodeAction(code, table);
     const result = applyAction(table.state, action);
     if (!result.ok) throw new Error(`${log.seed}: ${result.code}`);
