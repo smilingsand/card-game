@@ -29,7 +29,7 @@ export interface ArenaDecision {
   readonly fallback?: boolean;
 }
 
-const SEATS: readonly Seat[] = ["east", "north", "west", "south"];
+export const SEATS: readonly Seat[] = ["east", "north", "west", "south"];
 const LEVELS: readonly LevelRank[] = [
   "2",
   "3",

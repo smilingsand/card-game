@@ -33,6 +33,17 @@ npx vite-node --script scripts/strategy-partner.ts -- --a=current --b=P8-06 --st
 
 双方各由一名随意玩家加一名机器人组成，只有机器人的版本不同，用来检查换了队友是否仍有优势。
 
+## 整场比赛
+
+```bash
+cd frontend
+npx vite-node --script scripts/strategy-match.ts -- --a=current --b=P8-06 --b-return=lowest --start=64200000 --matches=20
+```
+
+从 2 打到过 A，含贡牌，走与产品相同的赛局流程；同一种子双方换边各打一场。`P9-12` 之前的版本要加 `--b-return=lowest`，因为当时一律还最小的牌。
+
+`npm run typecheck` 不检查本目录，改脚本后请实际跑一次。
+
 ## 输局复盘
 
 ```bash
