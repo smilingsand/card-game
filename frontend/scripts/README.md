@@ -24,6 +24,15 @@ npm --prefix frontend run guandan:arena -- --a=current --b=P8-06 --start=5000000
 - 置信区间以“一副牌”为单位计算，因为同一副牌的两局并不独立。
 - 旧策略占了绝大部分耗时：两张逢人配时它单次要数秒。`strategy-arena-legal.ts` 是仅供擂台使用的加速枚举，结果与产品枚举逐项一致，由 `strategy-arena.test.ts` 保证。
 
+## 与随意玩家搭档
+
+```bash
+cd frontend
+npx vite-node --script scripts/strategy-partner.ts -- --a=current --b=P8-06 --start=64100000 --deals=300
+```
+
+双方各由一名随意玩家加一名机器人组成，只有机器人的版本不同，用来检查换了队友是否仍有优势。
+
 ## 输局复盘
 
 ```bash
