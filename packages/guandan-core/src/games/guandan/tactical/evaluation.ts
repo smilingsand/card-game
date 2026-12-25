@@ -235,6 +235,34 @@ export class TacticalEvaluator {
     );
   }
 
+  /**
+   * 出完这手，剩下的全是对手压不住的炸弹：不管谁压了这手牌，轮到自己都能炸下来走完，
+   * 走完后没人压得住，由队友接风。对手可能一手压住这手牌并就此走完的，不算。
+   */
+  keepsSureBombs(play: Play, after: HandModel): boolean {
+    if (after.size === 0 || after.size > 14) return false;
+    const { remaining } = this.table;
+    const foes = [this.next, this.previous].filter(
+      (seat) => remaining[seat] > 0,
+    );
+    return (
+      foes.every(
+        (seat) =>
+          (remaining[seat] !== play.size ||
+            this.memory.beats(seat, play) === 0) &&
+          // 对手剩 4 到 6 张时，整手可能就是一副炸弹。
+          (remaining[seat] > 6 || this.memory.bombs(seat, play) === 0),
+      ) &&
+      this.finisher
+        .plan(after)
+        .every(
+          (group) =>
+            isBombType(group.type) &&
+            foes.every((seat) => this.memory.bombs(seat, group) === 0),
+        )
+    );
+  }
+
   private bombRisk(seat: Seat, play: Play, cardsAfter: number): number {
     const p = this.parameters;
     const will = Math.min(

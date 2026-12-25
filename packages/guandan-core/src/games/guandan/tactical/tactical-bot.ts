@@ -174,14 +174,29 @@ function refine(
   let shortlist = options.slice(0, SEARCH_WIDTH);
   const pass = options.find((option) => !option.candidate);
   if (pass && !shortlist.includes(pass)) shortlist.push(pass);
+  /** 出完这手之后自己剩下的牌。 */
+  const remainder = (candidate?: Candidate) => {
+    const used = new Set(candidate?.cards);
+    return createHandModel(
+      cards.filter((card) => !used.has(card)),
+      view.levelRank,
+    );
+  };
   const endgame = isEndgame(view.remainingCardCounts, parameters);
   const sure =
     shortlist[0]?.score >= DECIDED &&
     Object.values(view.remainingCardCounts).every((count) => count > 0);
   if (endgame && options[0]?.score < Number.POSITIVE_INFINITY) {
     // 还没人走完而有几种必胜出法：只在它们之间精算升级数。
+    // 把压不住的炸弹留到最后也几乎必胜，还能让队友接风，所以一起比。
     // 已有人走完：“必胜”只表示自己走得掉，不代表升级数最好，与其他出法一起比。
-    if (sure) shortlist = shortlist.filter(({ score }) => score >= DECIDED);
+    if (sure)
+      shortlist = shortlist.filter(
+        ({ score, candidate }) =>
+          score >= DECIDED ||
+          (candidate !== undefined &&
+            evaluator.keepsSureBombs(candidate, remainder(candidate))),
+      );
     shortlist = shortlist.map((option) =>
       option.score >= DECIDED
         ? { ...option, score: option.score - SURE_WIN }
@@ -190,17 +205,11 @@ function refine(
   } else if (parameters.worlds <= 0 || options[0]?.score >= DECIDED)
     return options;
   if (shortlist.length < 2) return options;
-  const compared = shortlist.map(({ candidate, score }) => {
-    const used = new Set(candidate?.cards);
-    return {
-      play: candidate,
-      after: createHandModel(
-        cards.filter((card) => !used.has(card)),
-        view.levelRank,
-      ),
-      prior: score,
-    };
-  });
+  const compared = shortlist.map(({ candidate, score }) => ({
+    play: candidate,
+    after: remainder(candidate),
+    prior: score,
+  }));
   const context = {
     self: view.selfSeat,
     level: view.levelRank,
@@ -231,9 +240,14 @@ function refine(
         worlds,
       )
     : undefined;
-  // 精算没有结果时，抽样得分不如已确认的必胜可靠。
-  if (!solved && options[0].score >= DECIDED) return options;
-  const totals = solved ?? sampled;
+  // 精算没有结果时，抽样得分不如已确认的必胜可靠；几种必胜出法之间按评估得分选。
+  const totals =
+    solved ??
+    (sure
+      ? shortlist.map(({ score }) => score)
+      : options[0].score >= DECIDED
+        ? undefined
+        : sampled);
   if (!totals) return options;
   return shortlist
     .map((option, index) => ({ ...option, score: totals[index] }))

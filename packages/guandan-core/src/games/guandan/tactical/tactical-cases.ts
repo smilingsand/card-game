@@ -197,4 +197,37 @@ export const TACTICAL_CASES: readonly TacticalCase[] = [
     },
     accept: (action) => action === "pass",
   },
+  {
+    id: "G1",
+    name: "只剩炸弹和一小手牌时先出小牌：炸弹随时能走，走完由队友接风（用户试玩反馈）",
+    scenario: {
+      level: "5",
+      self: "north",
+      hand: "8s 8c 8d 8c 7c 7d",
+      counts: { east: 1, west: 10, south: 2 },
+    },
+    accept: (action) => action === "pair:7 7",
+  },
+  {
+    id: "G2",
+    name: "对手剩 2 张、可能压住小对子直接走完时，不先出小对子",
+    scenario: {
+      level: "5",
+      self: "north",
+      hand: "As Ac Ad Ah 3c 3d",
+      counts: { east: 2, west: 2, south: 20 },
+    },
+    accept: (action) => action !== "pair:3 3",
+  },
+  {
+    id: "G3",
+    name: "对手剩 4 张、可能整手就是炸弹时，不先出小对子",
+    scenario: {
+      level: "5",
+      self: "north",
+      hand: "As Ac Ad Ah 3c 3d",
+      counts: { east: 4, west: 4, south: 20 },
+    },
+    accept: (action) => action !== "pair:3 3",
+  },
 ];
