@@ -28,8 +28,8 @@ import {
   createDealer
 } from "../../packages/guandan-core/src/games/guandan/tactical/worlds";
 import {
-  fillWorldCross,
-  WORLD_CROSS_FEATURES
+  fillWorldPair,
+  WORLD_PAIR_FEATURES
 } from "../../packages/guandan-core/src/games/guandan/tactical/world-features";
 import { dealOf, decodeAction, Table } from "./value-log";
 
@@ -117,7 +117,7 @@ function check(table: Table): void {
   ];
   const seen = highest ? observe(actions, remaining, levelRank, levelIndex) : [];
   const top = highestSeat ? seen.filter((item) => item.play).at(-1)?.play : undefined;
-  const cross = new Float32Array(WORLD_CROSS_FEATURES);
+  const cross = new Float32Array(WORLD_PAIR_FEATURES);
   const events: [string, (hand: SplitHand) => boolean][] = [
     ["有炸弹", (hand) => hand.bombs.length > 0],
     ["两个以上炸弹", (hand) => hand.bombs.length > 1],
@@ -129,7 +129,8 @@ function check(table: Table): void {
     events.push([
       "有现成的牌压住桌面",
       (hand) => {
-        fillWorldCross(cross, 0, hand, top);
+        const model = createHandModel([], levelRank);
+        fillWorldPair(cross, 0, [{ split: hand, model }], top, { swing: 0, head: 0 });
         return cross[0] > 0;
       }
     ]);
