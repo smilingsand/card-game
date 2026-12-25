@@ -29,6 +29,7 @@ import {
   type HumanSeats,
   type TableSession,
 } from "./table-session";
+import { TABLE_STRATEGY_IDS, type TableStrategyId } from "./table-strategies";
 
 describe("牌桌事件存档", () => {
   test("中断后的事件流和快照可恢复相同牌桌及机器人公开记忆", () => {
@@ -94,12 +95,12 @@ describe("牌桌事件存档", () => {
         state: {
           ...initial.game.state,
           completed: true as const,
-          finished: ["south", "north", "east", "west"] as const,
+          finished: ["south", "north"] as const,
         },
       },
       match: {
         ...initial.match,
-        currentFinish: ["south", "north", "east", "west"] as const,
+        currentFinish: ["south", "north"] as const,
       },
     };
 
@@ -109,7 +110,7 @@ describe("牌桌事件存档", () => {
     expect(next.match).toMatchObject({
       roundNumber: 2,
       levels: { northSouth: "5", eastWest: "2" },
-      previousFinish: ["south", "north", "east", "west"],
+      previousFinish: ["south", "north"],
       leader: "south",
       levelRank: "5",
     });
@@ -131,12 +132,12 @@ describe("牌桌事件存档", () => {
         state: {
           ...initial.game.state,
           completed: true as const,
-          finished: ["south", "north", "east", "west"] as const,
+          finished: ["south", "north"] as const,
         },
       },
       match: {
         ...initial.match,
-        currentFinish: ["south", "north", "east", "west"] as const,
+        currentFinish: ["south", "north"] as const,
       },
     };
     const nextSeed = parseSecureSeed(
@@ -192,12 +193,12 @@ describe("牌桌事件存档", () => {
         state: {
           ...initial.game.state,
           completed: true as const,
-          finished: ["north", "south", "west", "east"] as const,
+          finished: ["north", "south"] as const,
         },
       },
       match: {
         ...initial.match,
-        currentFinish: ["north", "south", "west", "east"] as const,
+        currentFinish: ["north", "south"] as const,
       },
     };
     const current = prepareNextTableSession(completed);
@@ -315,12 +316,12 @@ describe("牌桌事件存档", () => {
           state: {
             ...initial.game.state,
             completed: true as const,
-            finished: ["south", "north", "east", "west"] as const,
+            finished: ["south", "north"] as const,
           },
         },
         match: {
           ...initial.match,
-          currentFinish: ["south", "north", "east", "west"] as const,
+          currentFinish: ["south", "north"] as const,
         },
       };
       return prepareNextTableSession(completed);
@@ -347,12 +348,12 @@ describe("牌桌事件存档", () => {
           state: {
             ...initial.game.state,
             completed: true as const,
-            finished: ["east", "west", "north", "south"] as const,
+            finished: ["east", "west"] as const,
           },
         },
         match: {
           ...initial.match,
-          currentFinish: ["east", "west", "north", "south"] as const,
+          currentFinish: ["east", "west"] as const,
         },
       };
       const next = prepareNextTableSession(completed, "north");
@@ -390,7 +391,7 @@ describe("多位真人的进贡与还贡", () => {
 
   /** 直接结束第一局，按给定名次进入第二局。 */
   function secondRound(
-    finished: readonly [Seat, Seat, Seat, Seat],
+    finished: readonly Seat[],
     humanSeats: HumanSeats,
   ): TableSession {
     for (let seed = 0; seed < 64; seed += 1) {
@@ -420,7 +421,7 @@ describe("多位真人的进贡与还贡", () => {
 
   test("每位真人各自选牌，机器人自动完成，顺序不影响结果", () => {
     const humans: readonly Seat[] = ["south", "east", "west"];
-    const start = secondRound(["south", "north", "east", "west"], humans);
+    const start = secondRound(["south", "north"], humans);
     expect([...pendingTributeSeats(start)].sort()).toEqual(["east", "west"]);
     const choice = (seat: Seat) => getTributeChoices(start, seat)[0];
 
@@ -449,13 +450,13 @@ describe("多位真人的进贡与还贡", () => {
   });
 
   test("没有真人参与贡牌时，全部自动完成并可直接出牌", () => {
-    const session = secondRound(["south", "north", "east", "west"], []);
+    const session = secondRound(["south", "north"], []);
     expect(session.match.tributePhase).toBe("ready");
     expectFullHands(session);
   });
 
   test("代替掉线真人选的牌，与机器人自己会选的一致", () => {
-    const finished = ["south", "north", "east", "west"] as const;
+    const finished = ["south", "north"] as const;
     let session = secondRound(finished, SEATS);
     for (let step = 0; step < 4; step += 1) {
       const [seat] = pendingTributeSeats(session);
@@ -472,8 +473,132 @@ describe("多位真人的进贡与还贡", () => {
   });
 });
 
+describe("双下之后的进贡、还贡和先出权", () => {
+  const ORDER = ["south", "east", "north", "west"] as const;
+  /** 上一局 `head` 头游、对家二游，直接进入第二局；默认四家都由机器人处理贡牌。 */
+  function afterDouble(
+    seed: number,
+    head: Seat,
+    startLevel: "2" | "7" = "2",
+    humanSeats: HumanSeats = [],
+    strategy?: TableStrategyId,
+  ): TableSession {
+    const second = ORDER[(ORDER.indexOf(head) + 2) % 4];
+    const initial = createTableSession(seed);
+    return prepareNextTableSession(
+      {
+        ...initial,
+        game: {
+          ...initial.game,
+          state: {
+            ...initial.game.state,
+            completed: true,
+            finished: [head, second],
+          },
+        },
+        match: {
+          ...initial.match,
+          levels: { northSouth: startLevel, eastWest: startLevel },
+          currentFinish: [head, second],
+        },
+      },
+      humanSeats,
+      strategy,
+    );
+  }
+
+  test.each(ORDER)("%s 头游：大小不同、一样大、抗贡都按规则", (head) => {
+    const at = (step: number) => ORDER[(ORDER.indexOf(head) + step) % 4];
+    const [downstream, second, upstream] = [at(1), at(2), at(3)];
+    const seen = { bigger: 0, tie: 0, anti: 0 };
+    for (let seed = 0; seed < 60; seed += 1) {
+      const next = afterDouble(seed, head);
+      const { tributePlan, submittedReturns, levels } = next.match;
+      const { current } = next.game.state;
+      expect(next.match.previousFinish).toEqual([head, second]);
+      expect(levels).toEqual(
+        head === "south" || head === "north"
+          ? { northSouth: "5", eastWest: "2" }
+          : { northSouth: "2", eastWest: "5" },
+      );
+      if (tributePlan.antiTribute) {
+        seen.anti += 1;
+        expect(tributePlan.obligations).toEqual([]);
+        expect(current).toBe(head);
+        continue;
+      }
+      const [first, other] = tributePlan.obligations;
+      expect([first.to, other.to]).toEqual([head, second]);
+      expect([first.from, other.from].sort()).toEqual(
+        [downstream, upstream].sort(),
+      );
+      const rank = (id: string) => next.game.cardsById.get(id)!.rank;
+      if (rank(first.cardId) === rank(other.cardId)) {
+        seen.tie += 1;
+        expect(first.from).toBe(downstream);
+        expect(current).toBe(downstream);
+      } else {
+        seen.bigger += 1;
+        expect(current).toBe(first.from);
+      }
+      for (const obligation of [first, other]) {
+        const returned = submittedReturns.find(
+          (item) => item.from === obligation.to,
+        )!;
+        expect(returned.to).toBe(obligation.from);
+        // 本局打 5。
+        expect(["2", "3", "4", "6", "7", "8", "9", "10"]).toContain(
+          rank(returned.cardId),
+        );
+      }
+      expect(restoreTableSession(serializeTableSession(next)).match).toEqual(
+        next.match,
+      );
+    }
+    for (const [kind, count] of Object.entries(seen))
+      expect(count, kind).toBeGreaterThan(0);
+  });
+
+  const UNDER_TEN = ["2", "3", "4", "5", "6", "7", "8", "9"];
+
+  test.each(TABLE_STRATEGY_IDS)("打 10 时 %s 机器人只还 2 到 9", (strategy) => {
+    let returned = 0;
+    for (let seed = 0; seed < 40; seed += 1) {
+      const next = afterDouble(seed, ORDER[seed % 4], "7", [], strategy);
+      expect(next.match.levelRank).toBe("10");
+      for (const { cardId } of next.match.submittedReturns) {
+        returned += 1;
+        expect(UNDER_TEN).toContain(next.game.cardsById.get(cardId)!.rank);
+      }
+    }
+    expect(returned).toBeGreaterThan(40);
+  });
+
+  test("打 10 时玩家也只能选 2 到 9 还贡，选 A 或 10 被拒绝", () => {
+    let refused = 0;
+    for (let seed = 0; seed < 20; seed += 1) {
+      const waiting = afterDouble(seed, "south", "7", "south");
+      if (waiting.match.tributePlan.antiTribute) continue;
+      const { south } = waiting.game.state.hands;
+      const rank = (id: string) => waiting.game.cardsById.get(id)!.rank;
+      const choices = getSouthReturnChoices(waiting);
+      expect(choices).toEqual(
+        south.filter((id) => UNDER_TEN.includes(rank(id))),
+      );
+      for (const id of south.filter((item) => !choices.includes(item))) {
+        refused += 1;
+        expect(() => submitSouthReturn(waiting, id)).toThrow();
+      }
+      expect(submitSouthReturn(waiting, choices[0]).match.tributePhase).toBe(
+        "ready",
+      );
+    }
+    expect(refused).toBeGreaterThan(100);
+  });
+});
+
 describe("打 A 过关与整场结束", () => {
-  const DOUBLE: readonly Seat[] = ["south", "north", "east", "west"];
+  const DOUBLE: readonly Seat[] = ["south", "north"];
   const THIRD: readonly Seat[] = ["south", "east", "north", "west"];
   const LAST: readonly Seat[] = ["south", "east", "west", "north"];
   const EAST_SINGLE: readonly Seat[] = ["east", "south", "north", "west"];

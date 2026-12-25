@@ -68,12 +68,11 @@ export function isRequiredTributeCard(
   return cardValue(chosen, levelRank) === largest;
 }
 
+/** 还贡只能用 2 到 10 的非级牌，无论打几都一样；所以打 10 时只能还 2 到 9。 */
 export function canReturnTributeCard(card: Card, levelRank: Rank): boolean {
-  const tenValue = cardValue({ ...card, rank: "10" }, levelRank);
+  const index = NORMAL_RANKS.indexOf(card.rank);
   return (
-    card.rank !== "small-joker" &&
-    card.rank !== "big-joker" &&
-    cardValue(card, levelRank) <= tenValue
+    index >= 0 && index <= NORMAL_RANKS.indexOf("10") && card.rank !== levelRank
   );
 }
 
@@ -120,7 +119,9 @@ export function applyTributeExchange(
       (card) => card.id === returned.cardId,
     );
     if (!returnCard || !canReturnTributeCard(returnCard, levelRank)) {
-      throw new TributeExchangeError("return card must not exceed 10");
+      throw new TributeExchangeError(
+        "return card must be a non-level card from 2 to 10",
+      );
     }
     const tributeCard = initialHands[obligation.from].find(
       (card) => card.id === obligation.cardId,

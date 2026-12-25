@@ -17,6 +17,7 @@ import {
   formatInterpretation,
   getSelectedPlayActions,
   DEFAULT_TABLE_STRATEGY,
+  ROUND_END_PAUSE_MS,
   type TableGame,
   type TableStrategyId
 } from "@card-game/guandan-core";
@@ -58,6 +59,7 @@ import { appSettings } from "./app-settings";
 import { ActionControls } from "./components/table/ActionControls";
 import { CardFace, PlayerCardCount } from "./components/table/CardFace";
 import { HandView, type HandViewGroup } from "./components/table/HandView";
+import { finishSummary } from "./components/table/finish-summary";
 import { MatchResult } from "./components/table/MatchResult";
 import { RulesDialog } from "./components/table/RulesDialog";
 import { PublicActions, type PublicActionView } from "./components/table/PublicActions";
@@ -229,11 +231,11 @@ function SoloApp({
       try {
         setSession((current) => prepareNextTableSession(current, HUMAN_SEAT, strategy));
         clearSelection();
-        setMessage("本局已结算，正在准备下一局。");
+        setMessage("已发下一局。");
       } catch {
         setMessage("下一局准备失败，请开始新局。");
       }
-    }, 0);
+    }, ROUND_END_PAUSE_MS);
     return () => window.clearTimeout(timer);
   }, [clearSelection, game.state.completed, strategy, winner]);
 
@@ -345,6 +347,7 @@ function SoloApp({
   const antiTributeProof = antiTributeReason(game, session.match.tributePlan.proof);
   const tributeHint = (() => {
     if (winner) return "整场比赛结束。";
+    if (game.state.completed) return "即将发下一局。";
     if (!session.match.previousFinish) return "首局由南家先出";
     if (session.match.tributePlan.antiTribute)
       return `本局抗贡，无需进贡${antiTributeProof ? `（${antiTributeProof}）` : ""}`;
@@ -383,7 +386,7 @@ function SoloApp({
       clearSelection();
       setMessage("已提交还贡牌，下一局开始。");
     } catch {
-      setMessage("所选牌不能用于还贡。");
+      setMessage("所选牌不能用于还贡，请选一张 2 到 10 的非级牌。");
     }
   };
 
@@ -521,7 +524,7 @@ function SoloApp({
         <button type="button" onClick={restartMatch}>
           重新开赛
         </button>
-        <button type="button" onClick={restartCurrentRound} disabled={winner !== undefined}>
+        <button type="button" onClick={restartCurrentRound} disabled={!!game.state.completed}>
           重开本局
         </button>
         <button
@@ -554,7 +557,7 @@ function SoloApp({
       ) : null}
       {displayedFinish ? (
         <section className="round-announcement" aria-label="本局结算与下一局提示">
-          <span>完成顺序：{displayedFinish.map((seat) => seatName[seat]).join("、")}。</span>
+          <span>{finishSummary(displayedFinish, (seat) => seatName[seat])}</span>
           <strong>{tributeHint}</strong>
         </section>
       ) : null}
@@ -642,7 +645,13 @@ function SoloApp({
           />
         </SeatView>
         <section className="table-info" aria-label="桌面信息">
-          <p>{winner ? "整场比赛结束。" : `轮到：${seatName[game.state.current]}`}</p>
+          <p>
+            {winner
+              ? "整场比赛结束。"
+              : game.state.completed
+                ? "本局结束。"
+                : `轮到：${seatName[game.state.current]}`}
+          </p>
           <p>
             {game.state.highestSeat
               ? `当前牌由${seatName[game.state.highestSeat]}压住。`
@@ -698,7 +707,7 @@ function SoloApp({
             </button>
           </MatchResult>
         ) : null}
-        {game.state.completed ? null : (
+        {winner ? null : (
           <>
             <section className="human-seat" aria-label="你的手牌">
               <ActionControls

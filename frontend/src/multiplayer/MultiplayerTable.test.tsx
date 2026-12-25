@@ -84,7 +84,7 @@ describe("共享多人牌桌适配器", () => {
       roundNumber: 6,
       levels: { northSouth: "A", eastWest: "9" },
       activeLevelTeam: "northSouth",
-      previousFinish: ["north", "south", "east", "west"],
+      previousFinish: ["north", "south"],
       tributeSummary: [],
       tributeHint: "整场比赛结束。",
       winner: "northSouth"

@@ -226,7 +226,7 @@ test("P3-04: 权威动作 ACK 幂等、序号连续且未授权回放被拒绝",
       { headers: { cookie } },
     );
     expect(await authorizedReplay.json()).toEqual(
-      expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v6" }),
+      expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v7" }),
     );
   } finally {
     await runtime.dispose();
@@ -282,7 +282,7 @@ test("P3-04: 并发不同命令由同一 DO 串行化", async () => {
       { headers: { cookie } },
     );
     expect(await replay.json()).toEqual(
-      expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v6" }),
+      expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v7" }),
     );
   } finally {
     await runtime.dispose();
@@ -329,7 +329,7 @@ test("P3-04: SQLite DO 冷启动后由事件流恢复", async () => {
         { headers: { cookie } },
       );
       expect(await replay.json()).toEqual(
-        expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v6" }),
+        expect.objectContaining({ eventCount: 1, rulesVersion: "guandan-v7" }),
       );
     } finally {
       await second.dispose();

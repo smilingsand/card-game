@@ -11,6 +11,7 @@ export interface TurnState {
   readonly highest?: PatternInterpretation;
   readonly highestSeat?: Seat;
   readonly passes: number;
+  /** 已出完的座位，按名次。双下只有头游、二游两家；其余情况结束时有四家。 */
   readonly finished: readonly Seat[];
   readonly completed?: true;
 }
@@ -40,6 +41,19 @@ const next = (seat: Seat, finished: readonly Seat[]) => {
   } while (finished.includes(ORDER[i]));
   return ORDER[i];
 };
+/** 双下：头游和二游同队，另外两家不再比名次。 */
+export function isDoubleDown(finished: readonly Seat[]): boolean {
+  return (
+    finished.length >= 2 &&
+    (ORDER.indexOf(finished[0]) + 2) % 4 === ORDER.indexOf(finished[1])
+  );
+}
+
+/** 从名次看本局是否已经结束。 */
+export function isRoundOver(finished: readonly Seat[]): boolean {
+  return finished.length === 4 || isDoubleDown(finished);
+}
+
 export function validateAction(
   state: TurnState,
   action: TurnAction,
@@ -72,7 +86,7 @@ export function applyAction(state: TurnState, action: TurnAction): TurnResult {
         ? [...playerFinished, next(action.actor, playerFinished)]
         : playerFinished;
     const hands = { ...state.hands, [action.actor]: hand };
-    if (finished.length === 4)
+    if (isRoundOver(finished))
       return {
         ok: true,
         state: {
@@ -106,11 +120,8 @@ export function applyAction(state: TurnState, action: TurnAction): TurnResult {
   if (passes >= active) {
     const winner = state.highestSeat!;
     const teammate = ORDER[(ORDER.indexOf(winner) + 2) % 4];
-    const leader = state.finished.includes(winner)
-      ? state.finished.includes(teammate)
-        ? next(teammate, state.finished)
-        : teammate
-      : winner;
+    // 赢家和对家不会都已出完：那是双下，本局早已结束。
+    const leader = state.finished.includes(winner) ? teammate : winner;
     return {
       ok: true,
       state: {

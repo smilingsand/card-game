@@ -179,6 +179,7 @@ class Referee {
   private highest: (Judged & { seat: Seat }) | undefined;
   private readonly passed = new Set<Seat>();
   private expected: readonly Seat[];
+  private over = false;
 
   constructor(
     hands: Hands,
@@ -199,6 +200,7 @@ class Referee {
 
   record(action: TurnAction): void {
     const { actor } = action;
+    expect(this.over, "本局已结束，不能再出牌").toBe(false);
     expect(this.expected, "没轮到他").toContain(actor);
     if (action.type === "pass") {
       if (!this.highest) throw new Error("领出时不能过牌");
@@ -240,6 +242,11 @@ class Referee {
     this.highest = { ...judged, seat: actor };
     this.passed.clear();
     if (this.hands[actor].length === 0) this.finished.push(actor);
+    // 对方两家都出完就是双下，不再比后两名；否则打到第三家出完。
+    const [head, second] = this.finished;
+    this.over =
+      this.finished.length === 3 ||
+      (second !== undefined && second === partnerOf(head));
     this.expected = [this.following(actor)];
   }
 
@@ -252,10 +259,15 @@ class Referee {
   }
 
   expectResult(game: TableGame): void {
-    expect(game.state.finished.slice(0, this.finished.length)).toEqual(
-      this.finished,
+    expect(this.over).toBe(true);
+    expect(game.state.finished).toEqual(
+      this.finished.length === 2
+        ? this.finished
+        : [
+            ...this.finished,
+            ORDER.find((seat) => !this.finished.includes(seat)),
+          ],
     );
-    expect(this.finished.length).toBe(3);
   }
 }
 
@@ -324,7 +336,7 @@ function expectedMatchWinner(session: TableSession) {
   return session.match.levelRank === "A" &&
     owner !== undefined &&
     teamName(owner) === teamName(head) &&
-    teamName(last) !== teamName(head)
+    last !== partnerOf(head)
     ? teamName(head)
     : undefined;
 }
@@ -352,7 +364,11 @@ function expectSettlement(
   expect(after.match.levelRank).toBe(level);
 
   const hands = dealtHands(after);
-  const givers = second === partner ? [third, last] : [last];
+  // 双下的两位输家，头游的下家在前。
+  const givers =
+    second === partner
+      ? [1, 3].map((step) => ORDER[(ORDER.indexOf(head) + step) % 4])
+      : [last];
   const { obligations, antiTribute } = after.match.tributePlan;
   const returns = after.match.submittedReturns;
   const leader = after.game.state.current;
@@ -384,15 +400,15 @@ function expectSettlement(
     expect(faceOf(cardId)).not.toEqual({ suit: "hearts", rank: level });
     expect(value(cardId), `${from} 应贡最大的牌`).toBe(largest(from));
   }
-  // 还贡：收到贡的人还给进贡者。“不大于 10”按当前级牌排序（ADR-0001 第 5 条），
-  // 所以打 10 时级牌 10 最大，J、Q、K、A 也可以还；王任何时候都不行。
+  // 还贡：收到贡的人还给进贡者，只能还 2 到 10 的非级牌（ADR-0041 第 5 条）。
   expect(returns.map((item) => `${item.from}>${item.to}`).sort()).toEqual(
     obligations.map((item) => `${item.to}>${item.from}`).sort(),
   );
   for (const { cardId } of returns)
-    expect(value(cardId), `还的 ${cardId} 太大`).toBeLessThanOrEqual(
-      singleValue("10", level),
-    );
+    expect(
+      NATURAL.slice(0, 9).filter((rank) => rank !== level),
+      `打 ${level} 时还了 ${cardId}`,
+    ).toContain(faceOf(cardId).rank);
   if (obligations.length === 1) {
     expect(obligations[0].to).toBe(head);
     expect(leader).toBe(last);
@@ -402,9 +418,12 @@ function expectSettlement(
   const toPartner = obligations.find((item) => item.to === partner)!;
   const difference = value(toHead.cardId) - value(toPartner.cardId);
   expect(difference).toBeGreaterThanOrEqual(0);
-  expect(leader).toBe(
-    difference > 0 ? toHead.from : ORDER[(ORDER.indexOf(head) + 1) % 4],
-  );
+  if (difference === 0) {
+    count.tiedTributes += 1;
+    // 一样大：头游的下家贡给头游，并且先出。
+    expect(toHead.from).toBe(givers[0]);
+  }
+  expect(leader).toBe(toHead.from);
   return "double";
 }
 
@@ -454,6 +473,7 @@ const count = {
   plays: 0,
   passes: 0,
   settlements: { anti: 0, single: 0, double: 0 },
+  tiedTributes: 0,
   lateBotPlays: 0,
   lateBotBombs: 0,
   lateBotStraightFlushes: 0,

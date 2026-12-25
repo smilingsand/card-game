@@ -1,12 +1,16 @@
 // @vitest-environment node
 /** 多人验收 B 组（整局与连续多局）和 E 组（速度、保密）。标准见 docs/multiplayer-acceptance.md。 */
 import { afterEach, expect, test } from "vitest";
+import { isRoundOver } from "@card-game/guandan-core";
 import { BOT_TURN_MS, SEATS, cleanUp, startTable } from "./support/table.mjs";
 
 afterEach(cleanUp);
 
 /** 用这个种子，几局之内就有一方打过 A；换种子可能要打很多局。 */
 const MATCH_WIN_SEED = (15_838).toString(16).padStart(64, "0");
+
+/** 用这个种子且南家先出，第一局打成双下。 */
+const DOUBLE_DOWN_SEED = (1).toString(16).padStart(64, "0");
 
 /**
  * 真人都按提示出牌，直到打完 `rounds` 局，或整场分出胜负。每一步核对：
@@ -125,7 +129,7 @@ test("B5 打过 A：整场结束，全桌结果一致且不再发牌；房主重
   const { south, east } = table.players;
   // 首局直接给出南北双上，J 升到 A；从第二局开始真实打 A。
   const prepared = await south.post("complete-round", {
-    finish: ["south", "north", "east", "west"],
+    finish: ["south", "north"],
     levels: { northSouth: "J", eastWest: "2" },
   });
   expect(prepared.status).toBe(200);
@@ -176,6 +180,110 @@ test("B5 打过 A：整场结束，全桌结果一致且不再发牌；房主重
   await playRounds(table, 1);
   expect((await south.view()).match.roundNumber).toBe(2);
 }, 120_000);
+
+test("B6 双下：对方两家出完即发下一局，输方两人各贡一张，全桌看到的一致", async () => {
+  const table = await startTable({
+    humanSeats: ["south", "east"],
+    seed: DOUBLE_DOWN_SEED,
+    leader: "south",
+  });
+  const { views } = await playRounds(table, 1);
+  const [head, second] = views[0].match.previousFinish;
+  const opposite = {
+    south: "north",
+    north: "south",
+    east: "west",
+    west: "east",
+  };
+  expect(second).toBe(opposite[head]);
+  const team = ["south", "north"].includes(head) ? "northSouth" : "eastWest";
+  for (const view of views) {
+    expect(view.match.previousFinish).toEqual([head, second]);
+    expect(view.match.levels[team]).toBe("5");
+    expect(view.finished).toEqual([]);
+    expect(view.hand).toHaveLength(27);
+  }
+  // 贡牌走完后能接着打完第二局。
+  await playRounds(table, 2);
+  expect((await table.players.east.view()).match.roundNumber).toBe(3);
+}, 90_000);
+
+test("B7 一局打完停 2.5 秒：名次和剩牌都还在，不能操作或重开，然后才发下一局", async () => {
+  const table = await startTable({
+    humanSeats: SEATS,
+    seed: DOUBLE_DOWN_SEED,
+    leader: "south",
+  });
+  const { south } = table.players;
+  let view = await south.view();
+  while (view.finished.length < 2) {
+    table.now += 100;
+    const actor = table.players[view.current];
+    expect((await actor.actOnHint()).status).toBe(200);
+    view = await south.view();
+  }
+  const losers = SEATS.filter((seat) => !view.finished.includes(seat));
+  const settled = async () => {
+    for (const seat of SEATS) {
+      const seen = await table.players[seat].view();
+      expect(seen.finished).toEqual(view.finished);
+      expect(seen.match).toMatchObject({
+        roundNumber: 1,
+        tributeHint: "即将发下一局。",
+      });
+      expect(seen.highestPlay.actor).toBe(view.finished[1]);
+      expect(seen.canPass).toBe(false);
+      expect(seen.hintCardIds).toBeUndefined();
+      expect(seen.hand).toHaveLength(seen.remainingCardCounts[seat]);
+      expect(seen.hand.length > 0).toBe(losers.includes(seat));
+    }
+  };
+  await table.tick(0);
+  await settled();
+  await table.tick(2_400);
+  await settled();
+  // 服务在停顿中重启也不影响。
+  await table.restart();
+  await settled();
+
+  const [loser] = losers;
+  const { hand, eventSequence } = await table.players[loser].view();
+  const late = await table.players[loser].act("play", [hand[0].id]);
+  expect([late.status, late.body.error]).toEqual([409, "round_over"]);
+  const redo = await south.post("restart-round", {
+    clientCommandId: "restart-after-loss",
+    expectedEventSequence: eventSequence,
+  });
+  expect([redo.status, redo.body.error]).toEqual([409, "round_over"]);
+
+  await table.tick(100);
+  const next = await south.view();
+  expect(next.match).toMatchObject({
+    roundNumber: 2,
+    previousFinish: view.finished,
+  });
+  expect(next.hand).toHaveLength(27);
+}, 60_000);
+
+test("B8 真实时钟：打完一局后没有任何人操作，约 2.5 秒后服务端自己发下一局", async () => {
+  const table = await startTable({ humanSeats: SEATS, realTime: true });
+  const { south } = table.players;
+  const { messages } = await south.openSocket();
+  let view = await south.view();
+  while (!isRoundOver(view.finished)) {
+    table.now = Date.now();
+    expect((await table.players[view.current].actOnHint()).status).toBe(200);
+    view = await south.view();
+  }
+  expect(view.match.roundNumber).toBe(1);
+  await new Promise((resolve) => setTimeout(resolve, 1_200));
+  expect((await south.view()).match.roundNumber).toBe(1);
+  const heard = messages.length;
+  await new Promise((resolve) => setTimeout(resolve, 2_300));
+  // 先收到更新通知，再看到新的一局。
+  expect(messages.length).toBeGreaterThan(heard);
+  expect((await south.view()).match.roundNumber).toBe(2);
+}, 60_000);
 
 test("B3 牌桌数据保持小巧，不下发全部合法出牌清单", async () => {
   const table = await startTable({ humanSeats: ["south"], leader: "south" });

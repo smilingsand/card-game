@@ -43,10 +43,33 @@ function memoryStorage(
   };
 }
 
+/** 首局只差东西方最后一手就双下的真实牌局，这时南家手里还有牌。 */
+function oneBotPlayBeforeDoubleDown(): TableSession {
+  for (let seed = 1; seed < 60; seed += 1) {
+    let session = createTableSession(seed);
+    while (!session.game.state.completed) {
+      const before = session;
+      const action = chooseTableBotAction(session.game, "tactical-v1");
+      if (!action) throw new Error("expected a bot action");
+      const result = applyTableSessionAction(session, action);
+      if (!result.ok) throw new Error(result.code);
+      session = result.session;
+      const { completed, finished } = session.game.state;
+      if (
+        completed &&
+        finished.length === 2 &&
+        action.actor !== "north" &&
+        action.actor !== "south"
+      )
+        return before;
+    }
+  }
+  throw new Error("expected a double-down round");
+}
+
 /** 整场只差最后一手、且这一手由机器人出的真实牌局。 */
 function oneBotPlayBeforeMatchEnd(team: MatchTeam): TableSession {
-  const head: readonly Seat[] =
-    team === "northSouth" ? ["north", "south", "west", "east"] : ["east", "west", "north", "south"];
+  const head: readonly Seat[] = team === "northSouth" ? ["north", "south"] : ["east", "west"];
   for (let seed = 1; seed < 60; seed += 1) {
     let session = createTableSession(seed);
     // 2 → 5 → 8 → J → A：前四局直接给名次，第五局真打。
@@ -343,6 +366,44 @@ describe("App", () => {
     expect(counts[4]).toHaveClass("urgent");
   });
 
+  it("对方两家出完：写明双下，停 2.5 秒看清最后的牌和剩余手牌，再发下一局", async () => {
+    const before = oneBotPlayBeforeDoubleDown();
+    const left = before.game.state.hands.south.length;
+    expect(left).toBeGreaterThan(0);
+    render(<App initialMode="solo" storage={memoryStorage(serializeTableSession(before))} />);
+    const announcement = await waitFor(
+      () => {
+        const found = screen.getByLabelText("本局结算与下一局提示");
+        expect(found).toHaveTextContent("双下");
+        return found;
+      },
+      { timeout: 4000 }
+    );
+    const handSize = () =>
+      within(screen.getByLabelText("你的手牌")).getAllByRole("button", { name: /^选择/u }).length;
+    const levels = () =>
+      [...screen.getByLabelText("赛局记分与贡牌").querySelectorAll(".match-token")].map(
+        (token) => token.textContent
+      );
+
+    // 停顿期间：仍是这一局，剩牌和最后一手都在，什么都不能点。
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(announcement.textContent).toMatch(
+      /^完成顺序：(东|西)家（机器人）、(东|西)家（机器人）。南家（你）、北家（机器人）双下。即将发下一局。$/u
+    );
+    expect(handSize()).toBe(left);
+    expect(levels()).toEqual(["2", "2"]);
+    expect(screen.getByLabelText(/(东|西)家（机器人）当前出牌/u)).toBeInTheDocument();
+    expect(screen.getByLabelText("桌面信息")).toHaveTextContent("本局结束。");
+    for (const name of ["重开本局", "提示", "过牌", "出牌"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+
+    // 随后发下一局：南家重新拿到 27 张，对方升到 5。
+    await waitFor(() => expect(handSize()).toBe(27), { timeout: 2000 });
+    expect(levels()).toEqual(["2", "5"]);
+    expect(screen.getByRole("button", { name: "重开本局" })).toBeEnabled();
+  }, 12_000);
+
   it("抗贡提示说明抗贡理由，记分牌仅高亮本局级别所属方", async () => {
     const antiTribute = Array.from({ length: 500 }, (_, seed) => {
       const initial = createTableSession(seed);
@@ -353,10 +414,10 @@ describe("App", () => {
           state: {
             ...initial.game.state,
             completed: true as const,
-            finished: ["north", "south", "west", "east"] as const
+            finished: ["north", "south"] as const
           }
         },
-        match: { ...initial.match, currentFinish: ["north", "south", "west", "east"] as const }
+        match: { ...initial.match, currentFinish: ["north", "south"] as const }
       });
     }).find(
       (session) =>
@@ -371,7 +432,7 @@ describe("App", () => {
 
     await waitFor(() =>
       expect(screen.getByLabelText("本局结算与下一局提示")).toHaveTextContent(
-        "完成顺序：北家（机器人）、南家（你）、西家（机器人）、东家（机器人）。本局抗贡，无需进贡（西家两个大王）"
+        "完成顺序：北家（机器人）、南家（你）。东家（机器人）、西家（机器人）双下。本局抗贡，无需进贡（西家两个大王）"
       )
     );
     const scoreTokens = screen.getByLabelText("赛局记分与贡牌").querySelectorAll(".match-token");
@@ -454,7 +515,7 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "提示" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "规则" }));
     const rules = screen.getByRole("dialog", { name: "规则" });
-    for (const topic of ["牌型", "大小", "逢人配", "炸弹大小", "升级", "进贡、还贡", "过 A"])
+    for (const topic of ["牌型", "大小", "一局结束", "升级", "进贡、还贡", "下一局先出", "过 A"])
       expect(within(rules).getByText(topic, { selector: "dt" })).toBeInTheDocument();
     expect(rules).toHaveTextContent(TABLE_RULES_VERSION);
     expect(rules).not.toHaveTextContent("docs/");

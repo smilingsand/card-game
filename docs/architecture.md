@@ -7,7 +7,7 @@
 ## 当前实现状态（P2 已交付；机器人策略可选，默认 `tactical-v2`）
 
 - 浏览器应用位于 `frontend/`，使用 React、TypeScript、Vite。Vercel 项目 `wentop/card-game` 已连接 GitHub 仓库：推送 `main` 会自动构建并更新 Production（`https://card-game-wentop.vercel.app`）。项目 Root Directory 为 `frontend`，构建时需能取得仓库内的工作区包 `packages/guandan-core`。
-- 当前实现为 1 名人类南家与 3 个机器人的本地掼蛋，机器人策略可在牌桌上选择，默认 `tactical-v2`，另有原版 `tactical-v1`；规则版本为 `guandan-v6`，存档 schema 为 4。P8 的策略更换不改变规则；2026-12-24 起打 A 过关即赢得整场（ADR-0038），规则版本随之升级；旧规则/存档不做静默迁移。
+- 当前实现为 1 名人类南家与 3 个机器人的本地掼蛋，机器人策略可在牌桌上选择，默认 `tactical-v2`，另有原版 `tactical-v1`；规则版本为 `guandan-v7`，存档 schema 为 4。P8 的策略更换不改变规则；2026-12-24 起打 A 过关即赢得整场（ADR-0038），规则版本随之升级；旧规则/存档不做静默迁移。
 - 连续多局状态（双方等级、局号、进贡阶段、贡/还贡和首出者）由 `TableSession` 的版本化事件流与快照保存；手动理牌仅为南家的显示偏好，不属于规则事实。
 - P2 不引入后端、账号或多人联网；P3 建立本地权威服务端，但公网部署仍需 P3-12。根目录 `settings.ini` 默认禁用多人入口，以支持单人 Vercel 发布。
 

@@ -16,8 +16,8 @@ const SEED = "0123456759abcdef00112233445566778899aabbccddeefffedcba9876543211";
 /** 第二局的两张大王都在南北手里，东西双上时南北抗贡。 */
 const ANTI_TRIBUTE_SEED =
   "0123456789abcdef00112233445566778899aabbccddeefffedcba9876543210";
-const NORTH_SOUTH_WIN = ["south", "north", "east", "west"];
-const EAST_WEST_WIN = ["east", "west", "south", "north"];
+const NORTH_SOUTH_WIN = ["south", "north"];
+const EAST_WEST_WIN = ["east", "west"];
 /** 单下：只有末游西家向头游南家进贡。 */
 const SOUTH_FIRST = ["south", "east", "north", "west"];
 

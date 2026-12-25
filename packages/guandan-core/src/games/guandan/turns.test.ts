@@ -129,21 +129,67 @@ test("第三家出完时自动记末游并立即结束本局", () => {
     },
   });
 });
-test("已出完领出者及其对家均不可接风时，清轮跳过完成座位", () => {
-  let s: TurnState = {
-    ...state({ east: [], south: ["s"], west: [], north: ["n"] }),
-    current: "south",
-    leader: "east",
-    highest: p(3, "e"),
-    highestSeat: "east",
-    finished: ["east", "west"],
-  };
-  const firstPass = applyAction(s, { type: "pass", actor: "south" });
-  if (!firstPass.ok) return;
-  s = firstPass.state;
+/** 按座次：南、东、北、西。 */
+const doubles = [
+  ["south", "north"],
+  ["north", "south"],
+  ["east", "west"],
+  ["west", "east"],
+] as const;
+test.each(doubles)(
+  "双下：%s 头游、%s 二游，本局立即结束，输方不再比名次",
+  (head, second) => {
+    const losers = (["south", "east", "north", "west"] as const).filter(
+      (seat) => seat !== head && seat !== second,
+    );
+    const before: TurnState = {
+      ...state({ east: ["e"], south: ["s"], west: ["w"], north: ["n"] }),
+      hands: {
+        east: ["e"],
+        south: ["s"],
+        west: ["w"],
+        north: ["n"],
+        [head]: [],
+      },
+      current: second,
+      leader: second,
+      finished: [head],
+    };
+    const [cardId] = before.hands[second];
+    const result = applyAction(before, {
+      type: "play",
+      actor: second,
+      cardIds: [cardId],
+      interpretation: p(3, cardId),
+    });
 
-  expect(applyAction(s, { type: "pass", actor: "north" })).toMatchObject({
+    expect(result).toMatchObject({ ok: true, state: { completed: true } });
+    if (!result.ok) return;
+    expect(result.state.finished).toEqual([head, second]);
+    for (const loser of losers) {
+      expect(result.state.hands[loser]).toEqual(before.hands[loser]);
+      expect(applyAction(result.state, { type: "pass", actor: loser }).ok).toBe(
+        false,
+      );
+    }
+  },
+);
+test("头游和二游不同队：第二家出完不结束", () => {
+  const result = applyAction(
+    {
+      ...state({ east: ["e"], south: [], west: ["w"], north: ["n"] }),
+      finished: ["south"],
+    },
+    {
+      type: "play",
+      actor: "east",
+      cardIds: ["e"],
+      interpretation: p(3, "e"),
+    },
+  );
+  expect(result).toMatchObject({
     ok: true,
-    state: { leader: "south", current: "south", highest: undefined },
+    state: { finished: ["south", "east"], current: "north" },
   });
+  if (result.ok) expect(result.state.completed).toBeUndefined();
 });

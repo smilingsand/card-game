@@ -101,9 +101,12 @@ export function MultiplayerTable({
           <p>
             {winner
               ? "整场比赛结束。"
-              : adapter.isTrickCompletionVisible
-                ? "本墩全员不要，正在结墩。"
-                : (adapter.tributeWaiting ?? `轮到：${model.playerNames[model.currentActorSeat]}`)}
+              : model.gamePhase === "completed"
+                ? "本局结束。"
+                : adapter.isTrickCompletionVisible
+                  ? "本墩全员不要，正在结墩。"
+                  : (adapter.tributeWaiting ??
+                    `轮到：${model.playerNames[model.currentActorSeat]}`)}
           </p>
           <p>
             {model.highestPlay

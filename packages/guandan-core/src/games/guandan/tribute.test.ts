@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import type { Card, Seat } from "../../platform/types";
 import type { TributePlan } from "./match";
-import { applyTributeExchange } from "./tribute";
+import { applyTributeExchange, canReturnTributeCard } from "./tribute";
 
 function card(
   id: string,
@@ -104,5 +104,55 @@ test("拒绝红桃级牌贡牌、非最大贡牌，以及大于 10 的还贡牌"
     applyTributeExchange("2", validTribute, initial, [
       { from: "south", to: "west", cardId: "south-j" },
     ]),
-  ).toThrow("must not exceed 10");
+  ).toThrow("non-level card from 2 to 10");
+});
+
+const RANKS = [
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+  "10",
+  "J",
+  "Q",
+  "K",
+  "A",
+] as const;
+
+test.each(RANKS)("打 %s：只能还 2 到 10 的非级牌", (level) => {
+  const allowed = [...RANKS, "small-joker", "big-joker"].filter((rank) =>
+    canReturnTributeCard(card(rank, rank as Card["rank"]), level),
+  );
+  expect(allowed).toEqual(RANKS.slice(0, 9).filter((rank) => rank !== level));
+  expect(canReturnTributeCard(card("wild", level, "hearts"), level)).toBe(
+    false,
+  );
+});
+
+test("打 10 时还 J、Q、K、A 或级牌 10 都被拒绝，还 9 可以", () => {
+  const plan: TributePlan = {
+    kind: "single",
+    antiTribute: false,
+    proof: [],
+    obligations: [{ from: "west", to: "south", cardId: "west-a" }],
+  };
+  const initial = hands({
+    south: (["9", "10", "J", "Q", "K", "A"] as const).map((rank) =>
+      card(`south-${rank}`, rank),
+    ),
+    west: [card("west-a", "A")],
+  });
+  const giveBack = (cardId: string) =>
+    applyTributeExchange("10", plan, initial, [
+      { from: "south", to: "west", cardId },
+    ]).hands.west.map((item) => item.id);
+  expect(giveBack("south-9")).toEqual(["south-9"]);
+  for (const rank of ["10", "J", "Q", "K", "A"])
+    expect(() => giveBack(`south-${rank}`), rank).toThrow(
+      "non-level card from 2 to 10",
+    );
 });

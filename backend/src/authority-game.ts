@@ -277,13 +277,15 @@ function view(
   const winner = matchWinner(session);
   const tributeHint = winner
     ? "整场比赛结束。"
-    : session.match.previousFinish
-      ? session.match.tributePlan.antiTribute
-        ? "本局抗贡，无需进贡"
-        : session.match.tributePhase === "ready"
-          ? "下一局已准备完成"
-          : "正在准备进贡"
-      : "首局由南家先出";
+    : session.game.state.completed
+      ? "即将发下一局。"
+      : session.match.previousFinish
+        ? session.match.tributePlan.antiTribute
+          ? "本局抗贡，无需进贡"
+          : session.match.tributePhase === "ready"
+            ? "下一局已准备完成"
+            : "正在准备进贡"
+        : "首局由南家先出";
   const tributeChoices =
     session.match.tributePhase === "awaiting-tribute"
       ? getTributeChoices(session, seat)
@@ -375,7 +377,7 @@ function isSeat(value: unknown): value is Seat {
 
 function completedFixture(
   session: TableSession,
-  finish: readonly Seat[] = ["south", "north", "east", "west"],
+  finish: readonly Seat[] = ["south", "north"],
   levels: TableSession["match"]["levels"] = session.match.levels,
 ): TableSession {
   return {
@@ -834,6 +836,12 @@ export class AuthorityGameDurableObject {
       ][0],
     );
   }
+  /** 本局已打完：下一局发牌前不能出牌，也不能靠“重开本局”改掉结果。 */
+  private finishedError(session: TableSession): Response | undefined {
+    if (matchWinner(session)) return json({ error: "match_over" }, 409);
+    if (session.game.state.completed) return json({ error: "round_over" }, 409);
+    return undefined;
+  }
   private turnStartedAt(): number {
     return (
       [
@@ -1099,6 +1107,10 @@ export class AuthorityGameDurableObject {
             : {}),
         } satisfies StoredEvent),
       );
+      // 直接给出结果的测试不关心局末停顿，视为已经停过。
+      this.ctx.storage.sql.exec(
+        "UPDATE turn_state SET started_at=0 WHERE id=1",
+      );
       return json({ ok: true });
     }
     if (path === "/new-game") {
@@ -1194,7 +1206,8 @@ export class AuthorityGameDurableObject {
           },
           409,
         );
-      if (matchWinner(session)) return json({ error: "match_over" }, 409);
+      const finished = this.finishedError(session);
+      if (finished) return finished;
       const roundSeed = parseSecureSeed(
         this.freshRoundSeed(session.stream.events.length),
       );
@@ -1411,7 +1424,8 @@ export class AuthorityGameDurableObject {
         },
         409,
       );
-    if (matchWinner(session)) return json({ error: "match_over" }, 409);
+    const finished = this.finishedError(session);
+    if (finished) return finished;
     if (
       (payload.kind === "tribute" || payload.kind === "return") &&
       Array.isArray(payload.cardIds) &&

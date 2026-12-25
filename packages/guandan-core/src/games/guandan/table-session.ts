@@ -431,34 +431,12 @@ function gameWithHands(
   };
 }
 
-function nextSeat(
-  seat: import("../../platform/types").Seat,
-): import("../../platform/types").Seat {
-  return { east: "north", north: "west", west: "south", south: "east" }[
-    seat
-  ] as import("../../platform/types").Seat;
-}
-
+/** 抗贡时头游先出；否则贡牌最大的输家先出，一样大时已把头游的下家排在第一项。 */
 function leaderAfterTribute(
   session: TableSession,
 ): import("../../platform/types").Seat {
-  const { tributePlan, previousFinish } = session.match;
-  const head = previousFinish?.[0] ?? session.match.leader;
-  if (tributePlan.kind === "none") return head;
-  if (tributePlan.kind === "single") return tributePlan.obligations[0].from;
-  const [first, second] = tributePlan.obligations;
-  const firstCard = session.game.cardsById.get(first.cardId);
-  const secondCard = session.game.cardsById.get(second.cardId);
-  if (!firstCard || !secondCard)
-    throw new TableSaveError("tribute card is missing");
-  const comparison =
-    returnValue(firstCard, session.match.levelRank) -
-    returnValue(secondCard, session.match.levelRank);
-  return comparison === 0
-    ? nextSeat(head)
-    : comparison > 0
-      ? first.from
-      : second.from;
+  const { tributePlan, previousFinish, leader } = session.match;
+  return tributePlan.obligations[0]?.from ?? previousFinish?.[0] ?? leader;
 }
 
 function appendProgress(
@@ -479,21 +457,7 @@ function appendProgress(
   );
 }
 
-function returnValue(
-  card: import("../../platform/types").Card,
-  levelRank: MatchSessionState["levelRank"],
-): number {
-  if (card.rank === "big-joker") return 17;
-  if (card.rank === "small-joker") return 16;
-  if (card.rank === levelRank) return 15;
-  return (
-    ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"].indexOf(
-      card.rank,
-    ) + 2
-  );
-}
-
-/** 机器人还贡：在不大于 10 的牌里，按所选策略的办法挑一张。 */
+/** 机器人还贡：在规则允许的牌里，按所选策略的办法挑一张。 */
 function botReturnCard(
   session: TableSession,
   obligation: TributePlan["obligations"][number],
@@ -810,7 +774,7 @@ function prepareNextTableSessionWithRoundSeed(
   strategy: TableStrategyId,
 ): TableSession {
   const finish = session.match.currentFinish ?? session.game.state.finished;
-  if (!session.game.state.completed || finish.length !== 4)
+  if (!session.game.state.completed)
     throw new TableSaveError(
       "cannot prepare next round before the current round completes",
     );

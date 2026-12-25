@@ -6,3 +6,9 @@
 export function botThinkDelayMs(publicActionCount: number): number {
   return 800 + (publicActionCount % 4) * 180;
 }
+
+/**
+ * 一局的最后一手打出后停多久再发下一局：让大家看清最后的牌和手里剩的牌。
+ * 单人由界面计时，多人由服务端计时；同样不参与规则状态、事件流或存档。
+ */
+export const ROUND_END_PAUSE_MS = 2_500;

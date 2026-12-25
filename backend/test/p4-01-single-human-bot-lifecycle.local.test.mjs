@@ -478,12 +478,7 @@ test("P4-01: 完成一局后保留房间并由 Room 自动进入带公开赛局�
     expect(next.gameId).toBe(before.gameId);
     expect(next.eventSequence).toBeGreaterThan(before.eventSequence);
     expect(next.match.roundNumber).toBe(2);
-    expect(next.match.previousFinish).toEqual([
-      "south",
-      "north",
-      "east",
-      "west",
-    ]);
+    expect(next.match.previousFinish).toEqual(["south", "north"]);
     expect(next.match.levels).toEqual({ northSouth: "5", eastWest: "2" });
     expect(next.match.tributeHint).toBeTruthy();
     expect(next.tributeAction).toMatchObject({ kind: "return" });

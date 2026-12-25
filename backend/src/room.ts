@@ -2,6 +2,7 @@ import {
   botThinkDelayMs,
   DEFAULT_TABLE_STRATEGY,
   isTableStrategyId,
+  ROUND_END_PAUSE_MS,
   type Seat,
   type TableStrategyId,
 } from "@card-game/guandan-core";
@@ -12,6 +13,11 @@ export interface RoomEnv {
   readonly ENVIRONMENT?: string;
   readonly ROOM_INVITE_HASH_KEY?: string;
   readonly P3_TEST_MODE?: string;
+}
+
+/** 停顿结束、可以发下一局的时刻：从最后一手被记录时算起。 */
+function nextRoundDueAt(status: TurnStatus): number {
+  return status.turnStartedAt + ROUND_END_PAUSE_MS;
 }
 
 /** 断线多久后处理，依据 ADR-0030、ADR-0033 和 ADR-0037。 */
@@ -478,6 +484,7 @@ export class RoomDurableObject {
         // human heartbeat.  Keep a bounded retry delay so a transient
         // Authority failure cannot create a zero-delay alarm spin loop.
         candidates.push(Math.max(task.scheduledAt, now + 1_000));
+      if (status?.completed) candidates.push(nextRoundDueAt(status));
       const awaited = status?.tributePending
         ? (status.tributeSeats ?? [])
         : status
@@ -662,6 +669,10 @@ export class RoomDurableObject {
       // next-round entry point. Keep the room and its identities alive, then
       // re-enter reconciliation for the newly dealt authority game.
       this.clearBotTask();
+      if (now < nextRoundDueAt(status)) {
+        await this.scheduleReconcile(meta, now, status);
+        return;
+      }
       const commandId = `next-round-${status.gameId}-${status.eventSequence}`;
       const nextRound = await this.authorityPost(meta, "next-round", {
         commandId,

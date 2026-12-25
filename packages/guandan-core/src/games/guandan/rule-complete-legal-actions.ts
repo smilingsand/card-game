@@ -102,7 +102,7 @@ export interface RuleCompleteLegalActionsInput {
  * context and the physical identity/rank/suit of the acting hand, so a miss is
  * required whenever following/leading semantics can differ.
  */
-export const COMPLETE_LEGAL_ACTIONS_RULES_VERSION = "guandan-v6";
+export const COMPLETE_LEGAL_ACTIONS_RULES_VERSION = "guandan-v7";
 const completeLegalActionsCache = new Map<string, readonly TurnAction[]>();
 const COMPLETE_LEGAL_ACTIONS_CACHE_CAPACITY = 256;
 

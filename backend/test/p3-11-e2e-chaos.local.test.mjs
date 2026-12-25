@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isRoundOver } from "@card-game/guandan-core";
 import { build } from "../../frontend/node_modules/esbuild/lib/main.js";
 import { startMiniflare } from "./support/miniflare.mjs";
 
@@ -417,7 +418,7 @@ test("P3-11: 五个固定 seed 的真实 Authority 动作可正常结算；过�
         );
         expect(completeView.status).toBe(200);
         const publicView = await completeView.json();
-        if (publicView.finished.length === 4) {
+        if (isRoundOver(publicView.finished)) {
           completed = true;
           break;
         }

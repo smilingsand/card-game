@@ -1,5 +1,6 @@
 // Shared Guandan core source.
 import type { Card, Rank, Seat } from "../../platform/types";
+import { isDoubleDown, isRoundOver } from "./turns";
 
 const LEVELS: readonly Exclude<Rank, "small-joker" | "big-joker">[] = [
   "2",
@@ -34,11 +35,25 @@ export interface TributePlan {
   readonly kind: "none" | "single" | "double";
   readonly antiTribute: boolean;
   readonly proof: readonly string[];
+  /** 双下时第一项是贡给头游的那家，也就是下一局先出的人。 */
   readonly obligations: readonly TributeObligation[];
 }
 
 function teamOf(seat: Seat): MatchTeam {
   return seat === "north" || seat === "south" ? "northSouth" : "eastWest";
+}
+
+function teammateOf(seat: Seat): Seat {
+  return { east: "west", west: "east", south: "north", north: "south" }[
+    seat
+  ] as Seat;
+}
+
+/** 出牌顺序中的下一家：南 → 东 → 北 → 西。 */
+function nextSeat(seat: Seat): Seat {
+  return { east: "north", north: "west", west: "south", south: "east" }[
+    seat
+  ] as Seat;
 }
 
 function nextLevel(
@@ -60,16 +75,11 @@ export function levelsAfterRound(
   finish: readonly Seat[],
 ): MatchLevels {
   const winnerTeam = teamOf(finish[0]);
-  const teammate = (seat: Seat) =>
-    ({ east: "west", west: "east", south: "north", north: "south" })[
-      seat
-    ] as Seat;
-  const delta =
-    finish[1] === teammate(finish[0])
-      ? 3
-      : finish[2] === teammate(finish[0])
-        ? 2
-        : 1;
+  const delta = isDoubleDown(finish)
+    ? 3
+    : finish[2] === teammateOf(finish[0])
+      ? 2
+      : 1;
   return { ...levels, [winnerTeam]: nextLevel(levels[winnerTeam], delta) };
 }
 
@@ -82,11 +92,11 @@ export function winnerAfterRound(
   levelOwner: Seat | undefined,
   finish: readonly Seat[],
 ): MatchTeam | undefined {
-  if (!levelOwner || finish.length !== 4) return undefined;
+  if (!levelOwner || !isRoundOver(finish)) return undefined;
   const team = teamOf(finish[0]);
   return team === teamOf(levelOwner) &&
     levels[team] === "A" &&
-    teamOf(finish[3]) !== team
+    finish[3] !== teammateOf(finish[0])
     ? team
     : undefined;
 }
@@ -113,6 +123,7 @@ function bigJokers(hand: readonly Card[]): readonly Card[] {
   return hand.filter((card) => card.rank === "big-joker");
 }
 
+/** `finish` 为上一局名次；双下只需头游和二游。 */
 export function createTributePlan(
   level: MatchLevels[keyof MatchLevels],
   finish: readonly Seat[],
@@ -120,18 +131,13 @@ export function createTributePlan(
 ): TributePlan {
   const head = finish[0];
   const second = finish[1];
-  const losers = [finish[2], finish[3]] as const;
-  const double = teamOf(losers[0]) === teamOf(losers[1]);
-  const loserSeats = double ? losers : [finish[3]];
+  const double = isDoubleDown(finish);
+  // 双下的两位输家没有名次之分，按座次排：头游的下家在前。
+  const loserSeats = double ? [nextSeat(head), nextSeat(second)] : [finish[3]];
   const proof = loserSeats
     .flatMap((seat) => bigJokers(hands[seat]))
     .slice(0, 2);
-  const antiTribute = double
-    ? proof.length >= 2 &&
-      (bigJokers(hands[loserSeats[0]]).length >= 2 ||
-        bigJokers(hands[loserSeats[1]]).length >= 1)
-    : proof.length >= 2;
-  if (antiTribute)
+  if (proof.length === 2)
     return {
       kind: "none",
       antiTribute: true,
@@ -153,6 +159,7 @@ export function createTributePlan(
         { from: tributes[0].from, to: head, cardId: tributes[0].card.id },
       ],
     };
+  // 排序是稳定的：两张一样大时，头游的下家仍在前，贡给头游。
   const [high, low] = [...tributes].sort(
     (a, b) => value(b.card, level) - value(a.card, level),
   );

@@ -76,7 +76,7 @@ describe("多人前端", () => {
     render(<MultiplayerApp client={fakeClient()} onExit={() => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "规则" }));
     const rules = screen.getByRole("dialog", { name: "规则" });
-    for (const topic of ["牌型", "大小", "逢人配", "炸弹大小", "升级", "进贡、还贡", "过 A"])
+    for (const topic of ["牌型", "大小", "一局结束", "升级", "进贡、还贡", "下一局先出", "过 A"])
       expect(within(rules).getByText(topic, { selector: "dt" })).toBeInTheDocument();
     expect(rules).toHaveTextContent(TABLE_RULES_VERSION);
     expect(rules).not.toHaveTextContent("docs/");
@@ -415,6 +415,65 @@ describe("多人前端", () => {
     });
   });
 
+  it.each([
+    [["south", "north"], /完成顺序：南[^、]*、北[^、]*。东.*西.*双下。/u],
+    [["south", "east", "north", "west"], /完成顺序：南.*东.*北.*西[^双]*整场/u]
+  ] as const)("整场以名次 %j 结束时，公告写明双下或四家名次", async (finished, expected) => {
+    const client = fakeClient();
+    vi.mocked(client.start).mockResolvedValue(startedRoom);
+    vi.mocked(client.getGameView).mockResolvedValue({
+      ...startedGame,
+      finished,
+      match: {
+        roundNumber: 6,
+        levels: { northSouth: "A", eastWest: "9" },
+        activeLevelTeam: "northSouth",
+        previousFinish: ["north", "south"],
+        tributeSummary: [],
+        tributeHint: "整场比赛结束。",
+        winner: "northSouth"
+      }
+    });
+    render(<MultiplayerApp client={client} onExit={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
+    await screen.findByLabelText("多人房间");
+    await readyAndStart();
+    expect((await screen.findByLabelText("本局结算与下一局提示")).textContent).toMatch(expected);
+  });
+
+  it("一局刚结束的停顿里显示这一局的名次和自己剩下的牌，不能操作", async () => {
+    const client = fakeClient();
+    vi.mocked(client.start).mockResolvedValue(startedRoom);
+    vi.mocked(client.getGameView).mockResolvedValue({
+      ...startedGame,
+      current: "east",
+      finished: ["east", "west"],
+      match: {
+        roundNumber: 2,
+        levels: { northSouth: "5", eastWest: "2" },
+        activeLevelTeam: "northSouth",
+        previousFinish: ["north", "south"],
+        tributeSummary: [],
+        tributeHint: "即将发下一局。"
+      }
+    });
+    render(<MultiplayerApp client={client} onExit={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
+    await screen.findByLabelText("多人房间");
+    await readyAndStart();
+    expect((await screen.findByLabelText("本局结算与下一局提示")).textContent).toMatch(
+      /^完成顺序：东[^、]*、西[^。]*。南.*北.*双下。即将发下一局。$/u
+    );
+    expect(screen.getByLabelText("桌面信息")).toHaveTextContent("本局结束。");
+    const hand = screen.getByLabelText("你的手牌");
+    expect(within(hand).getAllByRole("button", { name: /^选择/u })).toHaveLength(
+      startedGame.hand.length
+    );
+    expect(hand).toHaveTextContent("本局结束，即将发下一局。");
+    for (const name of ["重开本局", "提示", "过牌", "出牌"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+  });
+
   it("整场结束后显示最后一局名次，不能重开本局，房主可从结果处重新开赛", async () => {
     const client = fakeClient();
     vi.mocked(client.start).mockResolvedValue(startedRoom);
@@ -426,7 +485,7 @@ describe("多人前端", () => {
         roundNumber: 6,
         levels: { northSouth: "A", eastWest: "9" },
         activeLevelTeam: "northSouth",
-        previousFinish: ["north", "south", "east", "west"],
+        previousFinish: ["north", "south"],
         tributeSummary: [],
         tributeHint: "整场比赛结束。",
         winner: "northSouth"

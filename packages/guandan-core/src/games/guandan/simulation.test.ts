@@ -1,6 +1,7 @@
 // Shared Guandan core test.
 import { expect, test } from "vitest";
 import { runSimulation, runSimulationBatch } from "./simulation";
+import { isRoundOver } from "./turns";
 
 /*
  * 这里的模拟器只驱动旧机器人（basic / normal），供离线对照。旧机器人每手都枚举全部
@@ -16,10 +17,10 @@ test("固定 seed 的自动对局只提交合法动作并可完成结算", () =>
     seed: SHORT_GAME_SEED,
     ok: true,
     actionCount: expect.any(Number),
-    finish: expect.arrayContaining(["east", "south", "west", "north"]),
     settlement: { rulesVersion: "guandan-v1" },
   });
   expect(result.actionCount).toBeGreaterThan(0);
+  if (result.ok) expect(isRoundOver(result.finish)).toBe(true);
 }, 60_000);
 
 test("固定 seed 可按座位混合初级与普通机器人", () => {

@@ -90,7 +90,7 @@ test("S3 机器人还贡后再换策略并重启：重放得到同一副手牌",
     const { south } = table.players;
     await south.post("bot-strategy", { botStrategy: used });
     const completed = await south.post("complete-round", {
-      finish: ["east", "west", "south", "north"],
+      finish: ["east", "west"],
     });
     expect(completed.status).toBe(200);
     expect((await south.actOnHint()).status).toBe(200);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEven
 import {
   groupHumanDisplayCards,
   groupOrderedDisplayCards,
+  isRoundOver,
   moveHumanDisplayCard,
   reconcileHumanDisplayOrder,
   type Card,
@@ -211,7 +212,7 @@ export function useMultiplayerTableAdapter({
     canHint: canAct && game.hintCardIds !== undefined,
     isActionPending,
     playerNames: playerNames(seats),
-    gamePhase: game.finished?.length === 4 ? "completed" : "playing",
+    gamePhase: isRoundOver(game.finished ?? []) ? "completed" : "playing",
     handLayout
   };
   const tributeWaiting = game.tributeWaitingSeats?.length
@@ -254,19 +255,21 @@ export function useMultiplayerTableAdapter({
     selectionStatus: isTributePending
       ? selectedCardIds.length === 0
         ? tributeAction.kind === "return"
-          ? "请选择一张不大于 10 的牌还贡。"
+          ? "请选择一张 2 到 10 的非级牌还贡。"
           : "请选择最大的牌进贡。"
         : `已选择 ${selectedCardIds.length} 张牌，确认后提交给服务端。`
-      : isTrickCompletionVisible
-        ? "本墩全员不要，正在结墩。"
-        : tributeWaiting
-          ? tributeWaiting
-          : !canAct
-            ? `等待${model.playerNames[game.current]}出牌。`
-            : selectedCardIds.length === 0
-              ? passHintKey === turnKey
-                ? "提示：建议过牌。"
-                : "请选择要出的牌。"
-              : `已选择 ${selectedCardIds.length} 张牌，可以提交给服务端判定。`
+      : model.gamePhase === "completed"
+        ? "本局结束，即将发下一局。"
+        : isTrickCompletionVisible
+          ? "本墩全员不要，正在结墩。"
+          : tributeWaiting
+            ? tributeWaiting
+            : !canAct
+              ? `等待${model.playerNames[game.current]}出牌。`
+              : selectedCardIds.length === 0
+                ? passHintKey === turnKey
+                  ? "提示：建议过牌。"
+                  : "请选择要出的牌。"
+                : `已选择 ${selectedCardIds.length} 张牌，可以提交给服务端判定。`
   };
 }
