@@ -231,6 +231,8 @@ function refine(
         worlds,
       )
     : undefined;
+  // 精算没有结果时，抽样得分不如已确认的必胜可靠。
+  if (!solved && options[0].score >= DECIDED) return options;
   const totals = solved ?? sampled;
   if (!totals) return options;
   return shortlist
