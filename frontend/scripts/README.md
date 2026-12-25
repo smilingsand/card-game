@@ -33,6 +33,15 @@ npx vite-node --script scripts/strategy-review.ts 61000000 12 ../temp/review.jso
 
 让当前策略对“只用评估公式”的策略，挑出输掉的局，逐手把其他出法在重新发过的隐藏牌上打完，列出明显更好的选择。结果只是线索，改动仍要用对战证明。
 
+## 还贡选牌测量
+
+```bash
+cd frontend
+npx vite-node --script scripts/tribute-return-lab.ts -- --start=62500000 --deals=1000 [--full=1]
+```
+
+擂台不含贡牌。这里用同一副牌各打一遍，只换还贡的那张，比较还贡方的升级数。
+
 ## 训练终局估值
 
 ```bash

@@ -35,6 +35,7 @@ import {
   isRequiredTributeCard,
   type TributeReturn,
 } from "./tribute";
+import { chooseTributeReturn } from "./tactical/tribute-return";
 import type { TurnAction, TurnResult, TurnState } from "./turns";
 import type { StrategyMatchContext } from "./bot-view";
 
@@ -488,18 +489,21 @@ function returnValue(
   );
 }
 
-/** 机器人还贡：不大于 10 的牌里最小的一张。 */
-function lowestReturnCard(
-  hand: readonly import("../../platform/types").Card[],
-  levelRank: MatchSessionState["levelRank"],
+/** 机器人还贡：收下已亮出的贡牌后，在不大于 10 的牌里选还掉最不伤手牌的一张。 */
+function botReturnCard(
+  session: TableSession,
+  obligation: TributePlan["obligations"][number],
 ): import("../../platform/types").Card | undefined {
-  return [...hand]
-    .filter((card) => canReturnTributeCard(card, levelRank))
-    .sort(
-      (a, b) =>
-        returnValue(a, levelRank) - returnValue(b, levelRank) ||
-        a.id.localeCompare(b.id),
-    )[0];
+  const { levelRank } = session.match;
+  const hand = cardsForHands(session.game)[obligation.to];
+  const tribute = session.game.cardsById.get(obligation.cardId);
+  if (!tribute) throw new TableSaveError("tribute card is missing");
+  return chooseTributeReturn(
+    hand,
+    tribute,
+    hand.filter((card) => canReturnTributeCard(card, levelRank)),
+    levelRank,
+  );
 }
 
 function advanceAutomatedTribute(
@@ -537,7 +541,7 @@ function advanceAutomatedTribute(
         )
       )
         continue;
-      const choice = lowestReturnCard(hands[obligation.to], match.levelRank);
+      const choice = botReturnCard(session, obligation);
       if (!choice)
         throw new TableSaveError("recipient has no legal return card");
       submittedReturns.push({
@@ -742,10 +746,10 @@ export function automatedTributeChoice(
     return planned && { kind: "tribute", cardId: planned.cardId };
   }
   if (getReturnChoices(session, seat).length === 0) return undefined;
-  const card = lowestReturnCard(
-    cardsForHands(session.game)[seat],
-    session.match.levelRank,
+  const obligation = session.match.tributePlan.obligations.find(
+    (item) => item.to === seat,
   );
+  const card = obligation && botReturnCard(session, obligation);
   return card && { kind: "return", cardId: card.id };
 }
 
