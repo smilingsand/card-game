@@ -61,6 +61,8 @@ export interface MultiplayerTableAdapter {
   readonly canAct: boolean;
   readonly isTrickCompletionVisible: boolean;
   readonly selectionStatus: string;
+  /** 本局结束后各家亮出的剩牌，已按牌面整理。 */
+  readonly revealedHands: Readonly<Partial<Record<Seat, readonly HandViewGroup[]>>>;
   /** 正在等谁进贡或还贡；不在贡牌阶段时为空。 */
   readonly tributeWaiting: string | undefined;
 }
@@ -136,7 +138,24 @@ export function useMultiplayerTableAdapter({
         .filter((card): card is Card => !!card)
     }));
   }, [cardsById, displayOrder, game.levelRank, orderedIds]);
+  const revealedHands = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(game.revealedHands ?? {}).map(([seat, cards]) => {
+          const byId = new Map(cards.map((card) => [card.id, card]));
+          return [
+            seat,
+            groupHumanDisplayCards([...byId.keys()], byId, game.levelRank ?? "2").map((group) => ({
+              key: group.key,
+              cards: group.cardIds.flatMap((cardId) => byId.get(cardId) ?? [])
+            }))
+          ];
+        })
+      ) as MultiplayerTableAdapter["revealedHands"],
+    [game.levelRank, game.revealedHands]
+  );
   const canPass = canAct && game.canPass === true;
+  const roundOver = isRoundOver(game.finished ?? []);
 
   useEffect(() => {
     if (!canSelect) clearSelection();
@@ -149,10 +168,13 @@ export function useMultiplayerTableAdapter({
     return Object.fromEntries(
       (["south", "east", "north", "west"] as const).map((seat) => [
         seat,
-        mapped.filter((action) => action.key.startsWith(`${seat}:`)).slice(-1)
+        // 局末手里还有牌的人只看他的剩牌，不再放他最后打出的牌，免得混在一起。
+        roundOver && game.remainingCardCounts[seat] > 0
+          ? []
+          : mapped.filter((action) => action.key.startsWith(`${seat}:`)).slice(-1)
       ])
     ) as unknown as Record<Seat, readonly TablePublicAction[]>;
-  }, [completedTrickActions, game.publicActions]);
+  }, [completedTrickActions, game.publicActions, game.remainingCardCounts, roundOver]);
   const highestPlay = game.highestPlay
     ? {
         key: `highest:${game.highestPlay.actor}:${game.eventSequence}`,
@@ -212,7 +234,7 @@ export function useMultiplayerTableAdapter({
     canHint: canAct && game.hintCardIds !== undefined,
     isActionPending,
     playerNames: playerNames(seats),
-    gamePhase: isRoundOver(game.finished ?? []) ? "completed" : "playing",
+    gamePhase: roundOver ? "completed" : "playing",
     handLayout
   };
   const tributeWaiting = game.tributeWaitingSeats?.length
@@ -223,6 +245,7 @@ export function useMultiplayerTableAdapter({
   return {
     model,
     callbacks,
+    revealedHands,
     tributeWaiting,
     handDrag: {
       onTouchEnd: () => undefined,
@@ -259,7 +282,7 @@ export function useMultiplayerTableAdapter({
           : "请选择最大的牌进贡。"
         : `已选择 ${selectedCardIds.length} 张牌，确认后提交给服务端。`
       : model.gamePhase === "completed"
-        ? "本局结束，即将发下一局。"
+        ? "本局结束。"
         : isTrickCompletionVisible
           ? "本墩全员不要，正在结墩。"
           : tributeWaiting

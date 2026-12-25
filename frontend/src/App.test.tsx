@@ -366,43 +366,57 @@ describe("App", () => {
     expect(counts[4]).toHaveClass("urgent");
   });
 
-  it("对方两家出完：写明双下，停 2.5 秒看清最后的牌和剩余手牌，再发下一局", async () => {
-    const before = oneBotPlayBeforeDoubleDown();
-    const left = before.game.state.hands.south.length;
-    expect(left).toBeGreaterThan(0);
-    render(<App initialMode="solo" storage={memoryStorage(serializeTableSession(before))} />);
-    const announcement = await waitFor(
-      () => {
-        const found = screen.getByLabelText("本局结算与下一局提示");
-        expect(found).toHaveTextContent("双下");
-        return found;
-      },
-      { timeout: 4000 }
-    );
-    const handSize = () =>
-      within(screen.getByLabelText("你的手牌")).getAllByRole("button", { name: /^选择/u }).length;
-    const levels = () =>
-      [...screen.getByLabelText("赛局记分与贡牌").querySelectorAll(".match-token")].map(
-        (token) => token.textContent
+  it.each([
+    ["点击牌桌", () => fireEvent.click(screen.getByLabelText("牌桌"))],
+    ["按任意键", () => fireEvent.keyDown(document.body, { key: "a" })]
+  ])(
+    "对方两家出完：中央公布排名并亮出输家剩牌，一直停到%s才发下一局",
+    async (_, proceed) => {
+      const before = oneBotPlayBeforeDoubleDown();
+      const { south, north } = before.game.state.hands;
+      expect(south.length).toBeGreaterThan(0);
+      render(<App initialMode="solo" storage={memoryStorage(serializeTableSession(before))} />);
+      const result = await screen.findByLabelText("本局结果", undefined, { timeout: 4000 });
+      const handSize = () =>
+        within(screen.getByLabelText("你的手牌")).getAllByRole("button", { name: /^选择/u }).length;
+      const levels = () =>
+        [...screen.getByLabelText("赛局记分与贡牌").querySelectorAll(".match-token")].map(
+          (token) => token.textContent
+        );
+
+      // 超过原来的 2.5 秒也不动：仍是这一局，剩牌和最后一手都在，什么都不能出。
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      expect(result).toBeInTheDocument();
+      expect(result.textContent).toMatch(
+        /^本局结束，对方胜出头家(东|西)家二家(东|西)家双下南家（你）、北家点击任意处或按任意键继续$/u
       );
+      expect(handSize()).toBe(south.length);
+      expect(screen.getByLabelText("北家明牌").querySelectorAll(".card-face")).toHaveLength(
+        north.length
+      );
+      expect(screen.queryByLabelText("东家明牌")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("西家明牌")).not.toBeInTheDocument();
+      expect(levels()).toEqual(["2", "2"]);
+      expect(screen.getByLabelText(/(东|西)家（机器人）当前出牌/u)).toBeInTheDocument();
+      for (const name of ["重开本局", "提示", "过牌", "出牌"])
+        expect(screen.getByRole("button", { name })).toBeDisabled();
+      // 看规则、换横排都不会把结果跳过。
+      fireEvent.click(screen.getByRole("button", { name: "横排" }));
+      fireEvent.click(screen.getByRole("button", { name: "规则" }));
+      fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+      expect(result).toBeInTheDocument();
+      await new Promise((resolve) => setTimeout(resolve, 600));
 
-    // 停顿期间：仍是这一局，剩牌和最后一手都在，什么都不能点。
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    expect(announcement.textContent).toMatch(
-      /^完成顺序：(东|西)家（机器人）、(东|西)家（机器人）。南家（你）、北家（机器人）双下。即将发下一局。$/u
-    );
-    expect(handSize()).toBe(left);
-    expect(levels()).toEqual(["2", "2"]);
-    expect(screen.getByLabelText(/(东|西)家（机器人）当前出牌/u)).toBeInTheDocument();
-    expect(screen.getByLabelText("桌面信息")).toHaveTextContent("本局结束。");
-    for (const name of ["重开本局", "提示", "过牌", "出牌"])
-      expect(screen.getByRole("button", { name })).toBeDisabled();
-
-    // 随后发下一局：南家重新拿到 27 张，对方升到 5。
-    await waitFor(() => expect(handSize()).toBe(27), { timeout: 2000 });
-    expect(levels()).toEqual(["2", "5"]);
-    expect(screen.getByRole("button", { name: "重开本局" })).toBeEnabled();
-  }, 12_000);
+      // 发下一局：桌面清空，南家重新拿到 27 张，对方升到 5。
+      proceed();
+      expect(screen.queryByLabelText("本局结果")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("北家明牌")).not.toBeInTheDocument();
+      expect(handSize()).toBe(27);
+      expect(levels()).toEqual(["2", "5"]);
+      expect(screen.getByRole("button", { name: "重开本局" })).toBeEnabled();
+    },
+    12_000
+  );
 
   it("抗贡提示说明抗贡理由，记分牌仅高亮本局级别所属方", async () => {
     const antiTribute = Array.from({ length: 500 }, (_, seed) => {
@@ -453,9 +467,13 @@ describe("App", () => {
       expect(result).toHaveTextContent(announcement);
       expect(screen.getByLabelText("本局结算与下一局提示")).toHaveTextContent("整场比赛结束。");
       expect(screen.getByRole("button", { name: "重开本局" })).toBeDisabled();
-      expect(screen.queryByLabelText("你的手牌")).not.toBeInTheDocument();
-      // 给“准备下一局”留出时间：结果必须一直停在这里。
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(result).toHaveTextContent(/头家.+二家/u);
+      // 最后一局也亮出输家的剩牌，自己的牌照常留在原位。
+      expect(screen.getByLabelText("你的手牌")).toBeInTheDocument();
+      // 整场已结束：点击和按键都不会再发牌，结果一直停在这里。
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      fireEvent.click(screen.getByLabelText("牌桌"));
+      fireEvent.keyDown(document.body, { key: "a" });
       expect(result).toBeInTheDocument();
 
       fireEvent.click(within(result).getByRole("button", { name: "重新开赛" }));
@@ -508,6 +526,11 @@ describe("App", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "确认进贡" })).not.toBeInTheDocument()
     );
+    // 贡和还写在同一行。
+    const tokens = screen.getByLabelText("赛局记分与贡牌").querySelectorAll(".tribute-token");
+    expect([...tokens].map((token) => token.textContent)).toEqual([
+      expect.stringMatching(/^南家贡.+，东家还[♠♥♦♣](?:10|[2-9])$/u)
+    ]);
   });
 
   it("“规则”按钮直接显示规则内容，关闭后回到牌桌", async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -274,6 +274,14 @@ test("P3-11: 五次重启与协议/ACK 混沌保持连续个人重放，且拒�
           roomId,
           payload: { lastEventSequence: 0 },
         }),
+      );
+      // 机器忙时 30 毫秒不够，所以等到收到为止；再停一下，确认没有多余的消息。
+      await vi.waitFor(
+        () =>
+          expect(received).toContainEqual(
+            expect.objectContaining({ type: "protocol.unsupported" }),
+          ),
+        5_000,
       );
       await new Promise((resolve) => setTimeout(resolve, 30));
       // 重新连上时的房间更新通知与协议协商无关。

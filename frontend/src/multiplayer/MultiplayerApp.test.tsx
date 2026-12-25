@@ -52,6 +52,7 @@ function fakeClient(): MultiplayerClient {
     restartRound: vi.fn().mockResolvedValue(startedRoom),
     getGameView: vi.fn(),
     submitAction: vi.fn(),
+    continueRound: vi.fn().mockResolvedValue(undefined),
     connect: vi.fn().mockReturnValue(() => undefined)
   };
 }
@@ -441,37 +442,74 @@ describe("多人前端", () => {
     expect((await screen.findByLabelText("本局结算与下一局提示")).textContent).toMatch(expected);
   });
 
-  it("一局刚结束的停顿里显示这一局的名次和自己剩下的牌，不能操作", async () => {
+  it("一局结束：公布名次、亮出输家剩牌；点一下只提交一次，再等其他真人", async () => {
     const client = fakeClient();
-    vi.mocked(client.start).mockResolvedValue(startedRoom);
-    vi.mocked(client.getGameView).mockResolvedValue({
+    const guestSeats = room.seats.map((item) =>
+      item.seat === "east"
+        ? { seat: "east" as const, controller: "human" as const, displayName: "刘备", ready: true }
+        : item
+    );
+    vi.mocked(client.getRoom).mockResolvedValue({
+      ...startedRoom,
+      seats: guestSeats,
+      viewerSeat: "south"
+    });
+    const roundOver = {
       ...startedGame,
-      current: "east",
-      finished: ["east", "west"],
+      eventSequence: 88,
+      current: "east" as const,
+      finished: ["east", "west"] as const,
+      remainingCardCounts: { south: 2, east: 0, north: 1, west: 0 },
+      revealedHands: {
+        south: startedGame.hand,
+        north: [
+          { id: "north-9", deckIndex: 0 as const, rank: "9" as const, suit: "clubs" as const }
+        ]
+      },
       match: {
         roundNumber: 2,
-        levels: { northSouth: "5", eastWest: "2" },
-        activeLevelTeam: "northSouth",
-        previousFinish: ["north", "south"],
+        levels: { northSouth: "5" as const, eastWest: "2" as const },
+        activeLevelTeam: "northSouth" as const,
+        previousFinish: ["north", "south"] as const,
         tributeSummary: [],
-        tributeHint: "即将发下一局。"
+        tributeHint: "本局结束。"
       }
-    });
-    render(<MultiplayerApp client={client} onExit={() => undefined} />);
-    fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
-    await screen.findByLabelText("多人房间");
-    await readyAndStart();
-    expect((await screen.findByLabelText("本局结算与下一局提示")).textContent).toMatch(
-      /^完成顺序：东[^、]*、西[^。]*。南.*北.*双下。即将发下一局。$/u
+    };
+    vi.mocked(client.getGameView).mockResolvedValue(roundOver);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<MultiplayerApp client={client} initialRoomId="room-123" onExit={() => undefined} />);
+
+    const result = await screen.findByLabelText("本局结果");
+    await waitFor(() =>
+      expect(result.textContent).toMatch(
+        /^本局结束，对方胜出头家刘备二家机器人.双下曹操（你）、机器人.点击任意处或按任意键继续$/u
+      )
     );
-    expect(screen.getByLabelText("桌面信息")).toHaveTextContent("本局结束。");
+    expect(screen.getByLabelText("本局结算与下一局提示").textContent).toMatch(
+      /^完成顺序：东[^、]*、西[^。]*。南.*北.*双下。本局结束。$/u
+    );
+    expect(within(screen.getByLabelText("top 座位")).getByText("9")).toBeInTheDocument();
     const hand = screen.getByLabelText("你的手牌");
-    expect(within(hand).getAllByRole("button", { name: /^选择/u })).toHaveLength(
-      startedGame.hand.length
-    );
-    expect(hand).toHaveTextContent("本局结束，即将发下一局。");
+    expect(within(hand).getAllByRole("button", { name: /^选择/u })).toHaveLength(2);
     for (const name of ["重开本局", "提示", "过牌", "出牌"])
       expect(screen.getByRole("button", { name })).toBeDisabled();
+
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    vi.mocked(client.getGameView).mockResolvedValue({
+      ...roundOver,
+      continuedSeats: ["south"]
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("多人牌桌"));
+      fireEvent.click(screen.getByLabelText("多人牌桌"));
+    });
+    await waitFor(() => expect(result).toHaveTextContent("已确认，等待刘备继续"));
+    fireEvent.keyDown(document.body, { key: "a" });
+    expect(client.continueRound).toHaveBeenCalledOnce();
+    expect(client.continueRound).toHaveBeenCalledWith({
+      roomId: "room-123",
+      expectedEventSequence: 88
+    });
   });
 
   it("整场结束后显示最后一局名次，不能重开本局，房主可从结果处重新开赛", async () => {

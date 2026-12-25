@@ -10,6 +10,7 @@ import {
   applyTableSessionAction,
   automatedTributeChoice,
   createTableSession,
+  describeTribute,
   getReturnChoices,
   getTributeChoices,
   matchWinner,
@@ -336,6 +337,46 @@ describe("牌桌事件存档", () => {
     expect(exchanged.match.tributePhase).toBe("ready");
     expect(exchanged.match.submittedReturns).toHaveLength(2);
     expect(exchanged.game.state.hands.south).toHaveLength(27);
+  });
+
+  test("贡牌说明：还牌之前只有前半句，还了再补上“谁还了哪张”，双贡各一句", () => {
+    const paused = Array.from({ length: 32 }, (_, seed) => {
+      const initial = createTableSession(seed);
+      const finished = ["south", "north"] as const;
+      return prepareNextTableSession({
+        ...initial,
+        game: {
+          ...initial.game,
+          state: { ...initial.game.state, completed: true as const, finished },
+        },
+        match: { ...initial.match, currentFinish: finished },
+      });
+    }).find((session) => session.match.tributePhase === "awaiting-return");
+    if (!paused) throw new Error("expected a non-anti-tribute dealt round");
+    const lines = (session: TableSession) =>
+      session.match.tributePlan.obligations.map((obligation) =>
+        describeTribute(session, obligation),
+      );
+    const card = String.raw`(?:大王|小王|[♠♥♦♣](?:10|[2-9JQKA]))`;
+    const returned = String.raw`[♠♥♦♣](?:10|[2-9])`;
+
+    const toSouth = paused.match.tributePlan.obligations.findIndex(
+      (obligation) => obligation.to === "south",
+    );
+    expect(lines(paused)[toSouth]).toMatch(
+      new RegExp(`^(?:东|西)家贡${card}$`, "u"),
+    );
+
+    const exchanged = submitSouthReturn(
+      paused,
+      getSouthReturnChoices(paused)[0],
+    );
+    expect(lines(exchanged)[toSouth]).toMatch(
+      new RegExp(`^(?:东|西)家贡${card}，南家还${returned}$`, "u"),
+    );
+    expect(lines(exchanged)[1 - toSouth]).toMatch(
+      new RegExp(`^(?:东|西)家贡${card}，北家还${returned}$`, "u"),
+    );
   });
 
   test("north human tribute resolves to the larger tribute giver", () => {

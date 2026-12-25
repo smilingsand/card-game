@@ -1,4 +1,5 @@
 import type { Card } from "@card-game/guandan-core";
+import { FINISH_NAMES } from "./finish-summary";
 
 export function CardFace({
   card,
@@ -25,8 +26,6 @@ export function CardFace({
   );
 }
 
-const finishNames = ["头家", "二家", "三家", "末家"] as const;
-
 export function PlayerCardCount({
   handSize,
   finishIndex
@@ -34,7 +33,7 @@ export function PlayerCardCount({
   readonly handSize: number;
   readonly finishIndex: number;
 }) {
-  const finishName = finishNames[finishIndex];
+  const finishName = FINISH_NAMES[finishIndex];
   return (
     <span
       className={

@@ -2,7 +2,6 @@ import {
   botThinkDelayMs,
   DEFAULT_TABLE_STRATEGY,
   isTableStrategyId,
-  ROUND_END_PAUSE_MS,
   type Seat,
   type TableStrategyId,
 } from "@card-game/guandan-core";
@@ -13,11 +12,6 @@ export interface RoomEnv {
   readonly ENVIRONMENT?: string;
   readonly ROOM_INVITE_HASH_KEY?: string;
   readonly P3_TEST_MODE?: string;
-}
-
-/** 停顿结束、可以发下一局的时刻：从最后一手被记录时算起。 */
-function nextRoundDueAt(status: TurnStatus): number {
-  return status.turnStartedAt + ROUND_END_PAUSE_MS;
 }
 
 /** 断线多久后处理，依据 ADR-0030、ADR-0033 和 ADR-0037。 */
@@ -77,6 +71,8 @@ interface TurnStatus {
   readonly turnStartedAt: number;
   readonly botControlled: boolean;
   readonly completed: boolean;
+  /** 本局结束后已点“继续”的座位。 */
+  readonly continuedSeats: readonly Seat[];
   /** 有一方打过 A，整场已分出胜负：停在这里，等房主重新开赛。 */
   readonly matchOver?: boolean;
   readonly tributePending?: boolean;
@@ -484,12 +480,13 @@ export class RoomDurableObject {
         // human heartbeat.  Keep a bounded retry delay so a transient
         // Authority failure cannot create a zero-delay alarm spin loop.
         candidates.push(Math.max(task.scheduledAt, now + 1_000));
-      if (status?.completed) candidates.push(nextRoundDueAt(status));
-      const awaited = status?.tributePending
-        ? (status.tributeSeats ?? [])
-        : status
-          ? [status.current]
-          : [];
+      const awaited = status?.completed
+        ? SEATS.filter((seat) => !status.continuedSeats.includes(seat))
+        : status?.tributePending
+          ? (status.tributeSeats ?? [])
+          : status
+            ? [status.current]
+            : [];
       for (const seat of this.seats()) {
         const presence =
           seat.subjectId && awaited.includes(seat.seat)
@@ -522,6 +519,14 @@ export class RoomDurableObject {
         presence.subjectId,
       );
     }
+  }
+  /** 断线超过宽限期，不必再等他。还没连上过的不算断线。 */
+  private isAbsent(subjectId: string, now: number): boolean {
+    const presence = this.presence(subjectId);
+    return (
+      presence?.connected === 0 &&
+      now - (presence.disconnectedAt ?? now) >= TURN_GRACE_MS
+    );
   }
   /** 大厅里已断线的客人；房主另有转让和关闭规则。 */
   private disconnectedGuests(
@@ -565,10 +570,7 @@ export class RoomDurableObject {
     for (const seat of this.seats()) {
       if (!seat.subjectId || !status.tributeSeats?.includes(seat.seat))
         continue;
-      const presence = this.presence(seat.subjectId);
-      const absent =
-        presence?.connected === 0 &&
-        now - (presence.disconnectedAt ?? now) >= TURN_GRACE_MS;
+      const absent = this.isAbsent(seat.subjectId, now);
       if (Boolean(this.takeover(seat.seat)?.enabled) !== absent)
         await this.setBotControl(meta, seat.seat, absent, now);
       if (!absent) continue;
@@ -669,7 +671,14 @@ export class RoomDurableObject {
       // next-round entry point. Keep the room and its identities alive, then
       // re-enter reconciliation for the newly dealt authority game.
       this.clearBotTask();
-      if (now < nextRoundDueAt(status)) {
+      // 在线的真人都看完并点过“继续”才发牌；机器人不用等。
+      const waiting = this.seats().some(
+        (seat) =>
+          seat.subjectId !== null &&
+          !status.continuedSeats.includes(seat.seat) &&
+          !this.isAbsent(seat.subjectId, now),
+      );
+      if (waiting) {
         await this.scheduleReconcile(meta, now, status);
         return;
       }
@@ -1033,6 +1042,7 @@ export class RoomDurableObject {
       meta.phase === "started" &&
       path !== "/authority-view" &&
       path !== "/authority-command" &&
+      path !== "/continue-round" &&
       path !== "/presence" &&
       path !== "/leave" &&
       path !== "/internal-diagnostics" &&
@@ -1272,6 +1282,33 @@ export class RoomDurableObject {
           at: Number(payload.now),
         });
       return response;
+    }
+    if (path === "/continue-round") {
+      if (meta.phase !== "started")
+        return json({ error: "room_not_started" }, 409);
+      if (!Number.isInteger(payload.expectedEventSequence))
+        return json({ error: "invalid_payload" }, 422);
+      const now = Number(payload.now);
+      this.markPresence(subjectId, true, now);
+      const response = await this.authority(meta).fetch(
+        "https://authority.internal/continue-round",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            subjectId,
+            now,
+            expectedEventSequence: payload.expectedEventSequence,
+          }),
+        },
+      );
+      if (!response.ok) return response;
+      try {
+        await this.reconcile(meta, now);
+      } catch {
+        return json({ error: "authority_unavailable" }, 503);
+      }
+      await this.notifyRealtime(meta.roomId).catch(() => undefined);
+      return this.roomResponse(meta, subjectId);
     }
     if (path === "/restart-match" || path === "/restart-round") {
       if (meta.phase !== "started")

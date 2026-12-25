@@ -5,7 +5,7 @@ import {
   chooseTableBotAction,
   chooseTableHintAction,
   DEFAULT_TABLE_STRATEGY,
-  formatCard,
+  describeTribute,
   formatInterpretation,
   getReturnChoices,
   getTributeChoices,
@@ -179,6 +179,8 @@ async function decryptSeed(value: string, env: AuthorityEnv): Promise<string> {
   return new TextDecoder().decode(plain);
 }
 
+const SEATS: readonly Seat[] = ["south", "east", "north", "west"];
+
 /**
  * 某个座位能看到的牌桌。`gameId` 只在发给玩家时传入；存档快照不传，
  * 以保持已存快照的既有格式。`hintStrategy` 为本人附上按该策略给的出牌建议。
@@ -252,33 +254,18 @@ function view(
   );
   const tributeSummary = session.match.tributePlan.antiTribute
     ? ["抗贡"]
-    : submittedObligations.map((obligation) => {
-        const tributeCard = session.game.cardsById.get(obligation.cardId);
-        const returned = session.match.submittedReturns.find(
-          (item) => item.from === obligation.to && item.to === obligation.from,
-        );
-        const returnCard = returned
-          ? session.game.cardsById.get(returned.cardId)
-          : undefined;
-        const seatName: Record<Seat, string> = {
-          south: "南家",
-          east: "东家",
-          north: "北家",
-          west: "西家",
-        };
-        // Tribute is an explicitly public table exchange. This projection only
-        // exposes that exchanged card, never a player's remaining hand.
-        return `${seatName[obligation.from]}贡${tributeCard ? formatCard(tributeCard) : "牌"}${
-          returnCard
-            ? `，${seatName[obligation.to]}还${formatCard(returnCard)}`
-            : ""
-        }`;
-      });
+    : // 贡牌和还牌都是公开的；这里只写交换的牌，不涉及任何人其余的手牌。
+      submittedObligations.map((obligation) =>
+        describeTribute(session, obligation),
+      );
   const winner = matchWinner(session);
   const tributeHint = winner
     ? "整场比赛结束。"
     : session.game.state.completed
-      ? "即将发下一局。"
+      ? // 不带 gameId 的是存档快照，要与已存的逐字一致，不能改。
+        gameId
+        ? "本局结束。"
+        : "即将发下一局。"
       : session.match.previousFinish
         ? session.match.tributePlan.antiTribute
           ? "本局抗贡，无需进贡"
@@ -312,6 +299,20 @@ function view(
     hintStrategy && canAct
       ? chooseTableHintAction(session.game, hintStrategy)
       : undefined;
+  // 本局一结束，手里还有牌的人都亮出来；在那之前绝不下发别人的手牌。
+  const revealedHands =
+    gameId && session.game.state.completed
+      ? Object.fromEntries(
+          SEATS.filter(
+            (owner) => session.game.state.hands[owner].length > 0,
+          ).map((owner) => [
+            owner,
+            session.game.state.hands[owner]
+              .map((id) => session.game.cardsById.get(id))
+              .filter((card) => card !== undefined),
+          ]),
+        )
+      : undefined;
   return {
     ...(gameId ? { gameId } : {}),
     seat,
@@ -343,6 +344,7 @@ function view(
     ),
     publicActions,
     ...(completedTrickActions.length > 0 ? { completedTrickActions } : {}),
+    ...(revealedHands ? { revealedHands } : {}),
     // The current winning play is public table state.  Send its card faces so
     // clients never have to infer them from a private hand projection.
     ...(highestPlay ? { highestPlay } : {}),
@@ -427,6 +429,9 @@ export class AuthorityGameDurableObject {
     );
     this.ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS bot_controls (seat TEXT PRIMARY KEY)",
+    );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS round_continues (seat TEXT PRIMARY KEY, game_id TEXT NOT NULL, event_sequence INTEGER NOT NULL)",
     );
     this.ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS backup_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, outcome TEXT NOT NULL, reason TEXT, event_sequence INTEGER)",
@@ -842,6 +847,31 @@ export class AuthorityGameDurableObject {
     if (session.game.state.completed) return json({ error: "round_over" }, 409);
     return undefined;
   }
+  /** 本局结束后已点“继续”的座位；按牌局号和序号认，换局后旧记录自然失效。 */
+  private continuedSeats(
+    gameId: string,
+    session: TableSession,
+  ): readonly Seat[] {
+    return [
+      ...this.ctx.storage.sql.exec<{ seat: Seat }>(
+        "SELECT seat FROM round_continues WHERE game_id=? AND event_sequence=?",
+        gameId,
+        session.stream.events.length - 1,
+      ),
+    ].map((row) => row.seat);
+  }
+  private markContinued(
+    gameId: string,
+    session: TableSession,
+    seat: Seat,
+  ): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO round_continues (seat, game_id, event_sequence) VALUES (?, ?, ?)",
+      seat,
+      gameId,
+      session.stream.events.length - 1,
+    );
+  }
   private turnStartedAt(): number {
     return (
       [
@@ -928,6 +958,7 @@ export class AuthorityGameDurableObject {
       this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec("DELETE FROM backup_audit");
         this.ctx.storage.sql.exec("DELETE FROM bot_controls");
+        this.ctx.storage.sql.exec("DELETE FROM round_continues");
         this.ctx.storage.sql.exec("DELETE FROM turn_state");
         this.ctx.storage.sql.exec("DELETE FROM snapshots");
         this.ctx.storage.sql.exec("DELETE FROM commands");
@@ -967,6 +998,7 @@ export class AuthorityGameDurableObject {
           turnStartedAt: this.turnStartedAt(),
           botControlled: this.botControlled(session.game.state.current),
           completed: session.game.state.completed,
+          continuedSeats: this.continuedSeats(meta.gameId, session),
           matchOver: matchWinner(session) !== undefined,
           tributePending: session.match.tributePhase !== "ready",
           tributeSeats: pendingTributeSeats(session),
@@ -1107,10 +1139,10 @@ export class AuthorityGameDurableObject {
             : {}),
         } satisfies StoredEvent),
       );
-      // 直接给出结果的测试不关心局末停顿，视为已经停过。
-      this.ctx.storage.sql.exec(
-        "UPDATE turn_state SET started_at=0 WHERE id=1",
-      );
+      // 直接给出结果的测试不关心局末的“继续”，视为全部真人都点过。
+      const session = await this.restore(meta);
+      for (const seat of this.humanSeats())
+        this.markContinued(meta.gameId, session, seat);
       return json({ ok: true });
     }
     if (path === "/new-game") {
@@ -1244,15 +1276,30 @@ export class AuthorityGameDurableObject {
         newGameId: gameId,
       });
     }
+    if (path === "/continue-round") {
+      if (!subjectSeat) return json({ error: "forbidden" }, 403);
+      let session: TableSession;
+      try {
+        session = await this.restore(meta);
+      } catch {
+        return this.unavailableState();
+      }
+      if (payload.expectedEventSequence !== session.stream.events.length - 1)
+        return json({ error: "event_sequence_conflict" }, 409);
+      if (matchWinner(session)) return json({ error: "match_over" }, 409);
+      if (!session.game.state.completed)
+        return json({ error: "round_not_over" }, 409);
+      this.markContinued(meta.gameId, session, subjectSeat);
+      return json({ ok: true });
+    }
     if (path === "/view") {
       try {
+        const session = await this.restore(meta);
         return json({
-          ...view(
-            await this.restore(meta),
-            subjectSeat ?? "south",
-            meta.gameId,
-            strategy,
-          ),
+          ...view(session, subjectSeat ?? "south", meta.gameId, strategy),
+          ...(session.game.state.completed
+            ? { continuedSeats: this.continuedSeats(meta.gameId, session) }
+            : {}),
           botStrategy: strategy,
         });
       } catch {

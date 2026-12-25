@@ -74,6 +74,10 @@ export interface GameProjection {
     readonly cards: readonly Card[];
     readonly wildcardAs: Readonly<Record<string, { readonly rank: Card["rank"] }>>;
   }[];
+  /** 本局结束后各家亮出的剩牌；手里没牌的不在其中，本局未结束时没有这一项。 */
+  readonly revealedHands?: Readonly<Partial<Record<Seat, readonly Card[]>>>;
+  /** 本局结束后已点“继续”的座位；在线真人都点过才发下一局。 */
+  readonly continuedSeats?: readonly Seat[];
   /** The currently winning public play; never a private hand projection. */
   readonly highestPlay?: {
     readonly actor: Seat;
@@ -111,6 +115,11 @@ export interface MultiplayerClient {
   start(roomId: string): Promise<RoomProjection>;
   /** 仅房主可用；大厅里和对局中都可以换，从机器人的下一手起生效。 */
   setBotStrategy(roomId: string, botStrategy: TableStrategyId): Promise<RoomProjection>;
+  /** 局末看完了，可以发下一局；重复提交无副作用。 */
+  continueRound(input: {
+    readonly roomId: string;
+    readonly expectedEventSequence: number;
+  }): Promise<void>;
   closeRoom(roomId: string): Promise<void>;
   leaveRoom(roomId: string): Promise<void>;
   restartMatch(input: {
@@ -236,6 +245,11 @@ export function createHttpMultiplayerClient(fetchImpl: FetchLike = fetch): Multi
     async setBotStrategy(roomId, botStrategy) {
       return roomFrom(
         await post<RoomResponse>(`/v1/rooms/${roomId}/bot-strategy`, { botStrategy })
+      );
+    },
+    async continueRound({ roomId, expectedEventSequence }) {
+      await retryAfterLocalWorkerRestart(() =>
+        post(`/v1/rooms/${roomId}/continue-round`, { expectedEventSequence })
       );
     },
     async closeRoom(roomId) {

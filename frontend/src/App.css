@@ -142,8 +142,9 @@ button:disabled {
 
 .round-announcement {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-start;
-  gap: 1rem;
+  gap: 0 1rem;
   margin: 0.5rem 0;
   color: #134860;
   font-weight: 700;
@@ -179,8 +180,10 @@ button:disabled {
   background: #d58222;
   box-shadow: 0 1px 3px #31536a;
 }
+/* 每一笔贡牌（谁贡什么、谁还什么）独占一行。 */
 .tribute-token {
-  font-size: 0.76rem;
+  flex: 0 0 100%;
+  font-size: 0.85rem;
 }
 .match-token.inactive {
   border-color: #78828a;
@@ -438,31 +441,37 @@ button:disabled {
   border-radius: 0.16rem;
 }
 
-.revealed-hand .card-rank {
-  top: 0.12rem;
-  left: 0.12rem;
-  font-size: 0.52rem;
-}
-.revealed-hand .card-suit {
-  font-size: 0.56rem;
-}
 .revealed-hand .card-face.compact {
   height: var(--compact-card-height);
 }
 .revealed-hand .card-face.compact .card-rank {
   top: 0.08rem;
-  left: 0.12rem;
-  font-size: 0.44rem;
 }
 .revealed-hand .card-face.compact .card-suit {
   right: 0.12rem;
   left: auto;
-  font-size: 0.46rem;
 }
-.revealed-hand .card-badge {
-  width: 0.56rem;
-  height: 0.56rem;
-  font-size: 0.4rem;
+/* 局末亮出的剩牌要让全桌看清，比“明牌”大。 */
+.table[data-game-phase="completed"] .revealed-hand {
+  max-width: min(11.5rem, 22vw);
+}
+.table[data-game-phase="completed"] .north .revealed-hand {
+  max-width: min(32rem, 45vw);
+}
+/* 自己最后一手牌只在手牌出完时显示，往下挪到空出来的位置，让开中央的排名。 */
+.table[data-game-phase="completed"] .south-actions {
+  bottom: 9rem;
+}
+.table[data-game-phase="completed"] .revealed-hand .card-face {
+  --card-width: 2rem;
+  --card-height: 2.8rem;
+  --compact-card-height: 1.05rem;
+  --card-rank-size: 0.88rem;
+  --compact-rank-size: 0.8rem;
+  --card-suit-size: 1.05rem;
+  --compact-suit-size: 0.78rem;
+  --badge-size: 0.78rem;
+  --badge-font-size: 0.5rem;
 }
 .revealed-hand .card-stack > * + * {
   margin-bottom: 0;
@@ -651,33 +660,79 @@ button:disabled {
   }
 }
 
-/* 整场结束后取代手牌区，不遮住桌面上最后几手牌。 */
-.match-result {
+/* 局末在牌桌中央公布排名：深底金字、大字号，与平时的提示明显不同。 */
+.round-result {
   position: absolute;
-  right: 0;
-  bottom: 6rem;
-  left: 0;
+  /* 平时居中；窗口矮时停在北家最后一手牌的下面，不压住它。 */
+  top: max(10.75rem, calc(39% - 5.75rem));
+  left: 50%;
+  z-index: 5;
   display: grid;
-  gap: 0.9rem;
+  gap: 0.7rem;
   justify-items: center;
-  width: fit-content;
-  margin: 0 auto;
-  padding: 1.1rem 2rem;
-  border: 2px solid #78828a;
+  width: max-content;
+  max-width: 26rem;
+  padding: 1rem 1.6rem;
+  border: 3px solid #b9c6ce;
   border-radius: 1rem;
   color: #fff;
-  background: rgba(16, 65, 91, 0.92);
-  font-size: 1.35rem;
+  background: rgba(12, 48, 69, 0.95);
+  box-shadow: 0 10px 28px rgba(6, 30, 44, 0.45);
   text-align: center;
+  transform: translateX(-50%);
 }
-.match-result.won {
+.round-result:focus {
+  outline: none;
+}
+.round-result.won {
   border-color: #f2bf2e;
 }
-.match-result p {
+.round-result-title {
+  font-size: 1.65rem;
+  line-height: 1.25;
+}
+.round-result.won .round-result-title {
+  color: #ffd95a;
+}
+.round-result dl {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 0.45rem 1.6rem;
   margin: 0;
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+.round-result dl > div {
+  display: flex;
+  gap: 0.55rem;
+  align-items: baseline;
+}
+/* 双下的两家合占一行。 */
+.round-result dl > div:nth-child(3):last-child {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+.round-result dt {
+  color: #a9d9ea;
+  font-size: 1.05rem;
+  white-space: nowrap;
+}
+.round-result dd {
+  margin: 0;
+}
+.round-result .own-team dd {
+  color: #ffd95a;
+}
+.round-result p {
+  margin: 0;
+  color: #d6e8f0;
   font-size: 1rem;
 }
-.match-result button {
+.round-result .round-result-notice {
+  color: #ffc9a8;
+  font-size: 0.9rem;
+}
+.round-result button {
   min-height: 2.75rem;
   border: 0;
   border-radius: 999px;
@@ -686,6 +741,16 @@ button:disabled {
   background: #2868dd;
   box-shadow: inset 0 -3px rgba(0, 0, 0, 0.25);
   font-size: 1rem;
+}
+/* 局末点哪里都能继续：手形光标让 iPhone 也对空白处发出点击；停用的牌和按钮不挡住点击。 */
+.table[data-game-phase="completed"] {
+  cursor: pointer;
+}
+.table[data-game-phase="completed"] button:disabled {
+  pointer-events: none;
+}
+.table[data-game-phase="completed"] .hand-card:disabled {
+  opacity: 1;
 }
 #hand-arrangement-help {
   position: absolute;
@@ -740,7 +805,7 @@ button:disabled {
   .responsive-table > .seat,
   .responsive-table > .table-info,
   .responsive-table > .south-actions,
-  .responsive-table > .match-result,
+  .responsive-table > .round-result,
   .responsive-table > .human-seat {
     position: static;
     transform: none;
@@ -769,10 +834,34 @@ button:disabled {
     grid-area: south-actions;
     margin: 0.35rem 0;
   }
-  .responsive-table > .match-result {
-    grid-area: human;
+  /* 竖屏中间一列太窄：局末排名独占整行，两侧座位移到下一行、各占一半。 */
+  .responsive-table[data-game-phase="completed"] {
+    grid-template-areas:
+      "score score"
+      "north north"
+      "info info"
+      "west east"
+      "south-actions south-actions"
+      "human human";
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .table[data-game-phase="completed"] .seat .revealed-hand {
     justify-self: center;
-    margin: 0.6rem 0;
+    max-width: 100%;
+  }
+  .responsive-table > .round-result {
+    grid-area: info;
+    justify-self: center;
+    width: auto;
+    margin: 0.5rem 0;
+    padding: 0.8rem 1rem;
+  }
+  .round-result-title {
+    font-size: 1.4rem;
+  }
+  .round-result dl {
+    gap: 0.35rem 1.1rem;
+    font-size: 1.1rem;
   }
   .responsive-table > .human-seat {
     grid-area: human;
@@ -902,7 +991,9 @@ button:disabled {
     border-width: 10px;
     border-radius: 1.2rem;
   }
-  .north .seat-actions {
+  .north .seat-actions,
+  .east .seat-actions,
+  .west .seat-actions {
     position: static;
     transform: none;
   }
@@ -910,7 +1001,7 @@ button:disabled {
   .responsive-table > .seat,
   .responsive-table > .table-info,
   .responsive-table > .south-actions,
-  .responsive-table > .match-result,
+  .responsive-table > .round-result,
   .responsive-table > .human-seat {
     position: static;
     transform: none;
@@ -940,10 +1031,19 @@ button:disabled {
     grid-area: south-actions;
     margin: 0.2rem 0;
   }
-  .responsive-table > .match-result {
-    grid-area: human;
+  .responsive-table > .round-result {
+    grid-area: info;
     justify-self: center;
-    margin: 0.6rem 0;
+    width: auto;
+    gap: 0.35rem;
+    padding: 0.5rem 0.9rem;
+  }
+  .round-result-title {
+    font-size: 1.2rem;
+  }
+  .round-result dl {
+    gap: 0.2rem 1rem;
+    font-size: 1rem;
   }
   .responsive-table > .human-seat {
     grid-area: human;

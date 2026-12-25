@@ -17,6 +17,7 @@ import {
 } from "../../platform/secure-seed";
 import {
   createTableGame,
+  formatCard,
   submitTableAction,
   type TableGame,
 } from "./table-controller";
@@ -27,6 +28,7 @@ import {
   winnerAfterRound,
   type MatchLevels,
   type MatchTeam,
+  type TributeObligation,
   type TributePlan,
 } from "./match";
 import {
@@ -558,6 +560,30 @@ function advanceAutomatedTribute(
     stream,
     session.humanDisplayOrder,
   );
+}
+
+const SEAT_NAMES: Readonly<Record<TributeObligation["from"], string>> = {
+  south: "南家",
+  east: "东家",
+  north: "北家",
+  west: "西家",
+};
+
+/** 一笔贡牌的公开说明：“南家贡大王，西家还♣5”；还没还牌时只有前半句。 */
+export function describeTribute(
+  session: TableSession,
+  { from, to, cardId }: TributeObligation,
+): string {
+  const face = (id: string) => {
+    const card = session.game.cardsById.get(id);
+    return card ? formatCard(card) : "牌";
+  };
+  const returned = session.match.submittedReturns.find(
+    (item) => item.from === to && item.to === from,
+  );
+  return `${SEAT_NAMES[from]}贡${face(cardId)}${
+    returned ? `，${SEAT_NAMES[to]}还${face(returned.cardId)}` : ""
+  }`;
 }
 
 /** 南家需要交贡时返回所有同为最大且非红桃级牌的可选实体牌。 */

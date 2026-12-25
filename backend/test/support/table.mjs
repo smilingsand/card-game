@@ -160,6 +160,12 @@ class Player {
       ? this.act("play", current.hintCardIds)
       : this.act("pass");
   }
+  /** 局末点“继续”；`view` 是点击时看到的那一局。 */
+  continueRound(view) {
+    return this.post("continue-round", {
+      expectedEventSequence: view.eventSequence,
+    });
+  }
   presence(connected, extra = {}) {
     return this.post("presence", { connected, ...extra });
   }

@@ -79,7 +79,13 @@ describe("共享多人牌桌适配器", () => {
     hand: [],
     current: viewer,
     finished: ["south", "east", "north", "west"],
-    remainingCardCounts: { south: 0, east: 0, north: 0, west: 5 },
+    remainingCardCounts: { south: 0, east: 0, north: 0, west: 2 },
+    revealedHands: {
+      west: [
+        { id: "five-spade", deckIndex: 0, rank: "5", suit: "spades" },
+        { id: "six-club", deckIndex: 0, rank: "6", suit: "clubs" }
+      ]
+    },
     match: {
       roundNumber: 6,
       levels: { northSouth: "A", eastWest: "9" },
@@ -109,8 +115,10 @@ describe("共享多人牌桌适配器", () => {
     renderMatchOver("south", onRestartMatch);
     const result = screen.getByLabelText("整场结果");
     expect(result).toHaveTextContent("我方打过 A，赢得整场！");
-    expect(screen.queryByLabelText("你的手牌")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("桌面信息")).toHaveTextContent("整场比赛结束。");
+    expect(result).toHaveTextContent("头家南（你）二家东三家机器人A末家机器人B");
+    expect(
+      within(screen.getByLabelText("left 座位")).getByLabelText("机器人B明牌").textContent
+    ).toMatch(/5♠.*6♣|6♣.*5♠/u);
     fireEvent.click(within(result).getByRole("button", { name: "重新开赛" }));
     expect(onRestartMatch).toHaveBeenCalledOnce();
   });

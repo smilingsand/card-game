@@ -13,17 +13,16 @@ import { createIndexedDbStorage, type StorageBoundary } from "./platform/storage
 import {
   chooseTableHintAction,
   chooseTableBotAction,
-  formatCard,
   formatInterpretation,
   getSelectedPlayActions,
   DEFAULT_TABLE_STRATEGY,
-  ROUND_END_PAUSE_MS,
   type TableGame,
   type TableStrategyId
 } from "@card-game/guandan-core";
 import {
   applyTableSessionAction,
   createTableSession,
+  describeTribute,
   getSouthReturnChoices,
   getSouthTributeChoices,
   matchWinner,
@@ -57,16 +56,18 @@ import { MultiplayerApp } from "./multiplayer/MultiplayerApp";
 import type { MultiplayerClient } from "./multiplayer/client";
 import { appSettings } from "./app-settings";
 import { ActionControls } from "./components/table/ActionControls";
-import { CardFace, PlayerCardCount } from "./components/table/CardFace";
+import { PlayerCardCount } from "./components/table/CardFace";
 import { HandView, type HandViewGroup } from "./components/table/HandView";
 import { finishSummary } from "./components/table/finish-summary";
-import { MatchResult } from "./components/table/MatchResult";
+import { RevealedHand } from "./components/table/RevealedHand";
+import { RoundResult } from "./components/table/RoundResult";
 import { RulesDialog } from "./components/table/RulesDialog";
 import { PublicActions, type PublicActionView } from "./components/table/PublicActions";
 import { SeatView } from "./components/table/SeatView";
 import { StrategySelect } from "./components/table/StrategySelect";
 import { TableView } from "./components/table/TableView";
 import { useCardSelection } from "./components/table/useCardSelection";
+import { useContinueOnInput } from "./components/table/useContinueOnInput";
 import {
   createDisplayPositions,
   teammateOf,
@@ -225,19 +226,16 @@ function SoloApp({
     return () => window.clearTimeout(timer);
   }, [game, session, strategy]);
 
-  useEffect(() => {
-    if (!game.state.completed || winner) return;
-    const timer = window.setTimeout(() => {
-      try {
-        setSession((current) => prepareNextTableSession(current, HUMAN_SEAT, strategy));
-        clearSelection();
-        setMessage("已发下一局。");
-      } catch {
-        setMessage("下一局准备失败，请开始新局。");
-      }
-    }, ROUND_END_PAUSE_MS);
-    return () => window.clearTimeout(timer);
-  }, [clearSelection, game.state.completed, strategy, winner]);
+  const roundOver = game.state.completed === true;
+  useContinueOnInput(roundOver && !winner && !rulesOpen, () => {
+    try {
+      setSession(prepareNextTableSession(session, HUMAN_SEAT, strategy));
+      clearSelection();
+      setMessage("已发下一局。");
+    } catch {
+      setMessage("下一局准备失败，请开始新局。");
+    }
+  });
 
   const hand = reconcileHumanDisplayOrder(
     session.humanDisplayOrder,
@@ -248,17 +246,31 @@ function SoloApp({
   const handGroups = session.humanDisplayOrder
     ? groupOrderedDisplayCards(hand, game.cardsById)
     : groupHumanDisplayCards(hand, game.cardsById, levelRank);
-  const handViewGroups: readonly HandViewGroup[] = handGroups.map((group) => ({
-    key: group.key,
-    cards: group.cardIds.flatMap((cardId) => {
-      const card = game.cardsById.get(cardId);
-      return card ? [card] : [];
-    })
-  }));
+  const withCards = (groups: typeof handGroups): readonly HandViewGroup[] =>
+    groups.map((group) => ({
+      key: group.key,
+      cards: group.cardIds.flatMap((cardId) => {
+        const card = game.cardsById.get(cardId);
+        return card ? [card] : [];
+      })
+    }));
+  const handViewGroups = withCards(handGroups);
   const selectedActions = getSelectedPlayActions(game, selectedCardIds);
   const canPass = game.state.current === HUMAN_SEAT && game.state.highest !== undefined;
+  /** “明牌”时亮出三家；一局结束后，手里还有牌的都亮出。 */
+  const isRevealed = (seat: BotSeat) =>
+    (showAllHands || roundOver) && game.state.hands[seat].length > 0;
   const revealedHand = (seat: BotSeat) =>
-    groupHumanDisplayCards(game.state.hands[seat], game.cardsById, levelRank);
+    isRevealed(seat) ? (
+      <RevealedHand
+        groups={withCards(
+          groupHumanDisplayCards(game.state.hands[seat], game.cardsById, levelRank)
+        )}
+        handLayout={handLayout}
+        levelRank={levelRank}
+        ariaLabel={`${seatShortName[seat]}明牌`}
+      />
+    ) : null;
   const clearedTrickKey =
     game.state.highestSeat === undefined && game.publicEvents.length > 0
       ? `${game.publicEvents.length}:${game.state.current}:${game.state.finished.join("-")}`
@@ -299,24 +311,27 @@ function SoloApp({
   const recentActionsFor = (seat: Seat) =>
     visibleRecentActions.filter((action) => action.actor === seat);
 
+  /** 局末手里还有牌的人只看他的剩牌，不再放他最后打出的牌，免得混在一起。 */
   const publicActionViewsFor = (seat: Seat): readonly PublicActionView[] =>
-    recentActionsFor(seat).map((action) => ({
-      key: `${action.actor}-${action.type}-${action.type === "play" ? action.cardIds.join("-") : "pass"}`,
-      ariaLabel: `${seatName[action.actor]}${action === publicPlay(seat) ? "当前出牌" : "最近出牌"}`,
-      pass: action.type === "pass",
-      cards:
-        action.type === "pass"
-          ? []
-          : sortPlayedCards(
-              action.cardIds,
-              game.cardsById,
-              levelRank,
-              action.interpretation
-            ).flatMap((cardId) => {
-              const card = game.cardsById.get(cardId);
-              return card ? [{ card, wildcardAs: action.interpretation.wildcardAs[cardId] }] : [];
-            })
-    }));
+    (roundOver && game.state.hands[seat].length > 0 ? [] : recentActionsFor(seat)).map(
+      (action) => ({
+        key: `${action.actor}-${action.type}-${action.type === "play" ? action.cardIds.join("-") : "pass"}`,
+        ariaLabel: `${seatName[action.actor]}${action === publicPlay(seat) ? "当前出牌" : "最近出牌"}`,
+        pass: action.type === "pass",
+        cards:
+          action.type === "pass"
+            ? []
+            : sortPlayedCards(
+                action.cardIds,
+                game.cardsById,
+                levelRank,
+                action.interpretation
+              ).flatMap((cardId) => {
+                const card = game.cardsById.get(cardId);
+                return card ? [{ card, wildcardAs: action.interpretation.wildcardAs[cardId] }] : [];
+              })
+      })
+    );
 
   const submit = (action: TurnAction) => {
     const result = applyTableSessionAction(session, action);
@@ -347,7 +362,7 @@ function SoloApp({
   const antiTributeProof = antiTributeReason(game, session.match.tributePlan.proof);
   const tributeHint = (() => {
     if (winner) return "整场比赛结束。";
-    if (game.state.completed) return "即将发下一局。";
+    if (roundOver) return "本局结束。";
     if (!session.match.previousFinish) return "首局由南家先出";
     if (session.match.tributePlan.antiTribute)
       return `本局抗贡，无需进贡${antiTributeProof ? `（${antiTributeProof}）` : ""}`;
@@ -360,10 +375,7 @@ function SoloApp({
   })();
   const tributeSummary = session.match.tributePlan.antiTribute
     ? ["抗贡"]
-    : session.match.tributePlan.obligations.map((item) => {
-        const card = game.cardsById.get(item.cardId);
-        return `${seatShortName[item.from]}贡${card ? formatCard(card) : "牌"}`;
-      });
+    : session.match.tributePlan.obligations.map((item) => describeTribute(session, item));
   const displayedFinish = session.match.currentFinish ?? session.match.previousFinish;
 
   const submitManualTribute = () => {
@@ -524,7 +536,7 @@ function SoloApp({
         <button type="button" onClick={restartMatch}>
           重新开赛
         </button>
-        <button type="button" onClick={restartCurrentRound} disabled={!!game.state.completed}>
+        <button type="button" onClick={restartCurrentRound} disabled={roundOver}>
           重开本局
         </button>
         <button
@@ -562,7 +574,7 @@ function SoloApp({
         </section>
       ) : null}
       {rulesOpen ? <RulesDialog onClose={() => setRulesOpen(false)} /> : null}
-      <TableView showAllHands={showAllHands} model={tableViewModel}>
+      <TableView showAllHands={showAllHands || isRevealed("north")} model={tableViewModel}>
         <section className="match-scoreboard" aria-label="赛局记分与贡牌">
           <span>我方</span>
           <span className={`match-token${activeLevelTeam === "northSouth" ? "" : " inactive"}`}>
@@ -586,25 +598,7 @@ function SoloApp({
           handSize={tableViewModel.remainingCardCounts.north}
           finishIndex={finishIndex("north")}
         >
-          {showAllHands ? (
-            <span className={`revealed-hand card-groups ${handLayout}`} aria-label="北家明牌">
-              {revealedHand("north").map((group) => (
-                <span className="card-stack" key={group.key}>
-                  {group.cardIds.map((cardId, index) => {
-                    const card = game.cardsById.get(cardId);
-                    return card ? (
-                      <CardFace
-                        card={card}
-                        compact={handLayout === "stacked" && index > 0}
-                        key={cardId}
-                        levelRank={levelRank}
-                      />
-                    ) : null;
-                  })}
-                </span>
-              ))}
-            </span>
-          ) : null}
+          {revealedHand("north")}
           <PublicActions
             actions={tableViewModel.publicActions.north}
             className="seat-actions"
@@ -619,48 +613,41 @@ function SoloApp({
           handSize={tableViewModel.remainingCardCounts.east}
           finishIndex={finishIndex("east")}
         >
-          {showAllHands ? (
-            <span className={`revealed-hand card-groups ${handLayout}`} aria-label="东家明牌">
-              {revealedHand("east").map((group) => (
-                <span className="card-stack" key={group.key}>
-                  {group.cardIds.map((cardId, index) => {
-                    const card = game.cardsById.get(cardId);
-                    return card ? (
-                      <CardFace
-                        card={card}
-                        compact={handLayout === "stacked" && index > 0}
-                        key={cardId}
-                        levelRank={levelRank}
-                      />
-                    ) : null;
-                  })}
-                </span>
-              ))}
-            </span>
-          ) : null}
+          {revealedHand("east")}
           <PublicActions
             actions={tableViewModel.publicActions.east}
             className="seat-actions east-actions"
             levelRank={levelRank}
           />
         </SeatView>
-        <section className="table-info" aria-label="桌面信息">
-          <p>
-            {winner
-              ? "整场比赛结束。"
-              : game.state.completed
-                ? "本局结束。"
-                : `轮到：${seatName[game.state.current]}`}
-          </p>
-          <p>
-            {game.state.highestSeat
-              ? `当前牌由${seatName[game.state.highestSeat]}压住。`
-              : "当前为领出。"}
-          </p>
-          <p className="table-status" role="status">
-            {message}
-          </p>
-        </section>
+        {roundOver ? (
+          <RoundResult
+            finish={game.state.finished}
+            viewerSeat={HUMAN_SEAT}
+            nameOf={(seat) => (seat === HUMAN_SEAT ? seatName[seat] : seatShortName[seat])}
+            matchOver={winner !== undefined}
+          >
+            {winner ? (
+              <button type="button" onClick={restartMatch}>
+                重新开赛
+              </button>
+            ) : (
+              <p>点击任意处或按任意键继续</p>
+            )}
+          </RoundResult>
+        ) : (
+          <section className="table-info" aria-label="桌面信息">
+            <p>{`轮到：${seatName[game.state.current]}`}</p>
+            <p>
+              {game.state.highestSeat
+                ? `当前牌由${seatName[game.state.highestSeat]}压住。`
+                : "当前为领出。"}
+            </p>
+            <p className="table-status" role="status">
+              {message}
+            </p>
+          </section>
+        )}
         <SeatView
           className="seat west"
           ariaLabel="西家座位"
@@ -669,25 +656,7 @@ function SoloApp({
           handSize={tableViewModel.remainingCardCounts.west}
           finishIndex={finishIndex("west")}
         >
-          {showAllHands ? (
-            <span className={`revealed-hand card-groups ${handLayout}`} aria-label="西家明牌">
-              {revealedHand("west").map((group) => (
-                <span className="card-stack" key={group.key}>
-                  {group.cardIds.map((cardId, index) => {
-                    const card = game.cardsById.get(cardId);
-                    return card ? (
-                      <CardFace
-                        card={card}
-                        compact={handLayout === "stacked" && index > 0}
-                        key={cardId}
-                        levelRank={levelRank}
-                      />
-                    ) : null;
-                  })}
-                </span>
-              ))}
-            </span>
-          ) : null}
+          {revealedHand("west")}
           <PublicActions
             actions={tableViewModel.publicActions.west}
             className="seat-actions west-actions"
@@ -700,77 +669,66 @@ function SoloApp({
           levelRank={levelRank}
           style={{ zIndex: recentActionLayers.get(HUMAN_SEAT) ?? 0 }}
         />
-        {winner ? (
-          <MatchResult won={winner === levelTeam(HUMAN_SEAT)}>
-            <button type="button" onClick={restartMatch}>
-              重新开赛
-            </button>
-          </MatchResult>
-        ) : null}
-        {winner ? null : (
-          <>
-            <section className="human-seat" aria-label="你的手牌">
-              <ActionControls
-                canPass={tableViewModel.canPass}
-                canPlay={tableViewModel.canPlay}
-                canHint={tableViewModel.canHint}
-                isActionPending={tableViewModel.isActionPending}
-                selectedCardIds={tableViewModel.selectedCardIds}
-                onPass={tableInteractions.onPass}
-                onHint={tableInteractions.onHint}
-                onPlay={tableInteractions.onPlay}
-                playLabel={
-                  <>
-                    出牌
-                    {selectedActions[0]?.type === "play"
-                      ? `（${formatInterpretation(selectedActions[0].interpretation)}）`
-                      : ""}
-                  </>
-                }
+        <section className="human-seat" aria-label="你的手牌">
+          <ActionControls
+            canPass={tableViewModel.canPass}
+            canPlay={tableViewModel.canPlay}
+            canHint={tableViewModel.canHint}
+            isActionPending={tableViewModel.isActionPending}
+            selectedCardIds={tableViewModel.selectedCardIds}
+            onPass={tableInteractions.onPass}
+            onHint={tableInteractions.onHint}
+            onPlay={tableInteractions.onPlay}
+            playLabel={
+              <>
+                出牌
+                {selectedActions[0]?.type === "play"
+                  ? `（${formatInterpretation(selectedActions[0].interpretation)}）`
+                  : ""}
+              </>
+            }
+          >
+            {awaitingSouthTribute ? (
+              <button
+                type="button"
+                onClick={submitManualTribute}
+                disabled={selectedCardIds.length !== 1}
               >
-                {awaitingSouthTribute ? (
-                  <button
-                    type="button"
-                    onClick={submitManualTribute}
-                    disabled={selectedCardIds.length !== 1}
-                  >
-                    确认进贡
-                  </button>
-                ) : null}
-                {awaitingSouthReturn ? (
-                  <button
-                    type="button"
-                    onClick={submitManualReturn}
-                    disabled={selectedCardIds.length !== 1}
-                  >
-                    确认还贡
-                  </button>
-                ) : null}
-              </ActionControls>
-              <HandView
-                groups={tableViewModel.ownHand}
-                handLayout={tableViewModel.handLayout}
-                selectedCardIds={tableViewModel.selectedCardIds}
-                selectableCardIds={tableViewModel.selectableCardIds}
-                draggable={humanCanAct}
-                levelRank={levelRank}
-                onToggleCard={tableInteractions.onToggleCard}
-                onTouchEnd={selectCardWithTouch}
-                onDragStart={dragStart}
-                onDragEnd={() => setDraggingCardId(undefined)}
-                onDrop={dropOnCard}
-                onKeyDown={reorderWithKeyboard}
-              />
-              <p className="human-seat-identity">
-                <strong className="human-seat-name">南家（你）</strong>
-                <PlayerCardCount handSize={hand.length} finishIndex={finishIndex(HUMAN_SEAT)} />
-              </p>
-            </section>
-            <p id="hand-arrangement-help">
-              已按牌面自动整理。可拖拽牌到另一张牌前方理牌；也可按 Alt 加左右方向键移动当前牌。
-            </p>
-          </>
-        )}
+                确认进贡
+              </button>
+            ) : null}
+            {awaitingSouthReturn ? (
+              <button
+                type="button"
+                onClick={submitManualReturn}
+                disabled={selectedCardIds.length !== 1}
+              >
+                确认还贡
+              </button>
+            ) : null}
+          </ActionControls>
+          <HandView
+            groups={tableViewModel.ownHand}
+            handLayout={tableViewModel.handLayout}
+            selectedCardIds={tableViewModel.selectedCardIds}
+            selectableCardIds={tableViewModel.selectableCardIds}
+            draggable={humanCanAct}
+            levelRank={levelRank}
+            onToggleCard={tableInteractions.onToggleCard}
+            onTouchEnd={selectCardWithTouch}
+            onDragStart={dragStart}
+            onDragEnd={() => setDraggingCardId(undefined)}
+            onDrop={dropOnCard}
+            onKeyDown={reorderWithKeyboard}
+          />
+          <p className="human-seat-identity">
+            <strong className="human-seat-name">南家（你）</strong>
+            <PlayerCardCount handSize={hand.length} finishIndex={finishIndex(HUMAN_SEAT)} />
+          </p>
+        </section>
+        <p id="hand-arrangement-help">
+          已按牌面自动整理。可拖拽牌到另一张牌前方理牌；也可按 Alt 加左右方向键移动当前牌。
+        </p>
       </TableView>
     </main>
   );

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_TABLE_STRATEGY,
   isRoundOver,
-  ROUND_END_PAUSE_MS,
   type Seat,
   type TableStrategyId
 } from "@card-game/guandan-core";
@@ -15,6 +14,7 @@ import {
 import { finishSummary } from "../components/table/finish-summary";
 import { RulesDialog } from "../components/table/RulesDialog";
 import { StrategySelect } from "../components/table/StrategySelect";
+import { useContinueOnInput } from "../components/table/useContinueOnInput";
 import { MultiplayerTable } from "./MultiplayerTable";
 
 const PRESET_NAMES = [
@@ -65,7 +65,7 @@ function messageFor(error: unknown): string {
     seat_under_bot_control: "动作未提交：该座位正由机器人托管，本动作结束后会自动恢复。",
     tribute_pending: "还有玩家没完成进贡或还贡，请稍候。",
     match_over: "整场比赛已经结束，请由房主重新开赛。",
-    round_over: "本局已经结束，即将发下一局。",
+    round_over: "本局已经结束，请点击继续。",
     invalid_tribute_card: "这张牌不能用来进贡或还贡，请重新选择。",
     invalid_invite: "邀请码不正确。",
     room_not_found: "找不到这个房间，可能已经关闭。",
@@ -172,8 +172,10 @@ export function MultiplayerApp({
   const isHost = room?.seats.find((item) => item.seat === viewerSeat)?.isHost === true;
   const viewerReady = room?.seats.find((item) => item.seat === viewerSeat)?.ready === true;
   const allPlayersReady = room?.seats.every((item) => item.ready) === true;
-  /** 一局刚打完：停顿片刻后服务端发下一局；整场结束则停在这里。 */
+  /** 一局刚打完：在线真人都点过“继续”，服务端才发下一局；整场结束则停在这里。 */
   const roundOver = isRoundOver(game?.finished ?? []);
+  const hasContinued = game?.continuedSeats?.includes(viewerSeat) === true;
+  const continuePendingRef = useRef(false);
   const displayedFinish = roundOver ? game?.finished : game?.match?.previousFinish;
   const matchSeatName = (logicalSeat: Seat) => {
     if (logicalSeat === viewerSeat) return `${SEAT_LABEL[logicalSeat]}（你）`;
@@ -307,15 +309,19 @@ export function MultiplayerApp({
     if (!import.meta.env.DEV || room?.phase !== "started" || !roomId || !game) return;
     // 等真人交贡牌或整场已结束时，机器人本来就不该行动。
     if (game.tributeWaitingSeats?.length || game.match?.winner) return;
-    const roundOver = isRoundOver(game.finished ?? []);
-    if (!roundOver && room.seats.find((item) => item.seat === game.current)?.controller !== "bot")
+    // 局末要等真人点“继续”；自己点过还没动静，可能是在等断线的人满十秒，那也靠闹钟。
+    if (
+      roundOver
+        ? !hasContinued
+        : room.seats.find((item) => item.seat === game.current)?.controller !== "bot"
+    )
       return;
 
     const observedGameId = game.gameId;
     const observedSequence = game.eventSequence;
     // Wrangler/Miniflare may cancel a local DO alarm.  This is deliberately a
-    // single delayed recovery per bot turn (or per finished round, whose next
-    // deal is also alarm-driven), not a websocket heartbeat poll:
+    // single delayed recovery per bot turn (or per finished round, where
+    // the grace period of a disconnected player is also alarm-driven), not a websocket heartbeat poll:
     // it preserves the visible 0.8–1.34s bot think time and avoids flooding
     // Room with overlapping presence requests.
     const recover = () => {
@@ -325,7 +331,11 @@ export function MultiplayerApp({
         .then(() => client.getGameView(roomId))
         .then((nextGame) => {
           applyGameProjection(nextGame);
-          if (nextGame.gameId === observedGameId && nextGame.eventSequence === observedSequence)
+          if (
+            !roundOver &&
+            nextGame.gameId === observedGameId &&
+            nextGame.eventSequence === observedSequence
+          )
             setNotice("本地机器人仍在等待调度；将由下一次房间事件继续恢复。");
         })
         .catch(() => {
@@ -334,9 +344,9 @@ export function MultiplayerApp({
           setNotice("本地机器人调度正在恢复，请稍候。");
         });
     };
-    const timer = window.setTimeout(recover, roundOver ? ROUND_END_PAUSE_MS + 800 : 1_600);
+    const timer = window.setTimeout(recover, roundOver ? 11_000 : 1_600);
     return () => window.clearTimeout(timer);
-  }, [applyGameProjection, client, game, room, roomId]);
+  }, [applyGameProjection, client, game, hasContinued, room, roomId, roundOver]);
 
   const withSession = async (operation: () => Promise<void>) => {
     if (lobbyPendingRef.current) return;
@@ -446,6 +456,30 @@ export function MultiplayerApp({
       })
       .finally(() => setActionPending(false));
   };
+  // 局末面板上只显示这之后的新消息（断线、提交失败），不留上一手的“已出牌”。
+  useEffect(() => {
+    if (roundOver) setNotice("");
+  }, [roundOver]);
+  const continueRound = () => {
+    if (!roomId || !game || continuePendingRef.current) return;
+    continuePendingRef.current = true;
+    void client
+      .continueRound({ roomId, expectedEventSequence: game.eventSequence })
+      .catch((error) => {
+        // 牌局已经往前走了：不算失败，取到最新牌桌就好。
+        if (error instanceof Error && error.message === "event_sequence_conflict") return;
+        setNotice(messageFor(error));
+      })
+      .then(() => refreshGameProjection(roomId))
+      .catch((error) => setNotice(messageFor(error)))
+      .finally(() => {
+        continuePendingRef.current = false;
+      });
+  };
+  useContinueOnInput(
+    roundOver && !game?.match?.winner && !hasContinued && !rulesOpen,
+    continueRound
+  );
   const restart = (kind: "match" | "round") => {
     if (!roomId || !game || !isHost || restartPending) return;
     setRestartPending(true);
