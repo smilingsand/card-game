@@ -64,25 +64,26 @@ Both strategies share these four basic steps:
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `tactical-v2` against `tactical-v1`, 4,000 games, seats swapped           | Finished first in 62.1% of games (95% CI 60.9%–63.2%)                                                                    |
 | `tactical-v1` against the old strategy, 416 games, seats swapped per deal | Finished first in 96.2% of games (95% CI 94.3%–98.0%)                                                                    |
-| Decision time                                                             | 95% under 10 ms                                                                                                          |
+| Decision time on a development laptop                                     | `tactical-v2`: 95% within 25 ms, slowest 129 ms                                                                          |
 | Independent referee, 1,280 rounds and 45,631 plays                        | No card was ever played that was not in the hand; shuffling the other players' hidden cards never changed a bot's choice |
 
 This shows the bot is clearly stronger than the old one and does not cheat. It does **not** show that it matches a skilled human; there are no statistics against human players yet.
 
 Known limits:
 
-- no endgame search;
-- it notes which plays each player declined to beat, but does not model anyone's habits;
-- tribute returns always use the lowest card, whatever the hand shape.
+- `tactical-v2` learned from games between bots, so its reading of hands may be less accurate against people;
+- it does not remember who holds the cards shown during tribute;
+- it does not change its goals at key levels such as K and A;
+- it runs in the browser, is slower on phones, and has not been timed on a real one.
 
 ## 🤖 Bot Contributions Welcome
 
-Hand grouping, card tracking, blocking, partnership, bomb timing and finishing are now handled by one evaluation, so the bot no longer needs a patch per hand. The most useful contributions today are:
+Hand grouping, hand reading, blocking, partnership, bomb timing, endgames and tribute returns are now handled by general methods, so the bot no longer needs a patch per hand. The most useful contributions today are:
 
 - **Hands reviewed by people**: a play that felt wrong while you were playing, with the hand, the table, and what you would have done. No code needed;
-- **Endgame search**: look a few steps ahead when few cards remain, using public information only;
-- **Tribute returns**: avoid giving away cards the hand needs, or cards that help the receiver;
-- **Reading the table**: infer likely hand shapes of opponents and partner from plays and passes.
+- **Games against people**: check whether `tactical-v2` is as strong, and reads hands as well, against humans;
+- **Key levels**: when to play safe or take risks at K and A;
+- **Phone speed**: timings on real devices, and moving the computation to a background thread.
 
 Strategy work does **not** require changes to the rules, UI, networking, or multiplayer system. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the approach, code locations and evaluation methods, and use [GitHub Issues](https://github.com/smilingsand/card-game/issues) for discussion.
 

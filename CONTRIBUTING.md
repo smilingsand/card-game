@@ -14,13 +14,13 @@ A perfect or tournament-level solver is not required.
 
 ## 1. What Can Be Improved Now
 
-| Area               | Today                                                                                 | Wanted                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Human hand reviews | 18 fixed cases covering leads, follows, bombs and partnership                         | More positions judged by people, especially from the middle and end of a round    |
-| Endgame search     | Finishing only plans the bot's own order of plays, not how others respond             | A few steps of look-ahead on public information when few cards remain, still fast |
-| Tribute returns    | Always the lowest card (`table-session.ts`), outside the strategy                     | Keep the bot's own hand intact and avoid helping the receiver                     |
-| Reading the table  | Notes which plays each player declined to beat; does not model habits                 | Infer likely hand shapes of opponents and partner from public plays and passes    |
-| Measuring strength | Only against the old strategy: first place in 96.2% of 416 games (95% CI 94.3%–98.0%) | A method or data for comparing with human players                                 |
+| Area               | Today                                                                                                           | Wanted                                                                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Human hand reviews | 18 fixed cases covering leads, follows, bombs and partnership                                                   | More positions judged by people, especially from the middle and end of a round                 |
+| Endgames           | `tactical-v2` solves positions with 40 or fewer cards left in total; going deeper or wider gave no further gain | Real positions it still gets wrong                                                             |
+| Tribute returns    | `tactical-v2` returns the card that hurts its hand least, whoever receives it                                   | Avoid giving the receiver a useful card                                                        |
+| Reading the table  | Infers hands from plays and passes, learned from games between bots                                             | Equally accurate against people; remembering cards shown in tribute (one attempt gave no gain) |
+| Measuring strength | `tactical-v2` against `tactical-v1`: first place in 62.1% of 4,000 games (95% CI 60.9%–63.2%)                   | A method or data for comparing with human players                                              |
 
 **You do not need to write code.** If you play Guandan, one concrete hand with your reasoning is valuable. Section 5 explains what to include.
 
@@ -28,17 +28,21 @@ A perfect or tournament-level solver is not required.
 
 The code is in `packages/guandan-core/src/games/guandan/tactical/`:
 
-| File                | Purpose                                                                                  |
-| ------------------- | ---------------------------------------------------------------------------------------- |
-| `hand-planner.ts`   | Groups the hand into the cheapest set of plays, including wildcards and straight flushes |
-| `public-memory.ts`  | Estimates who can beat a play, from unseen cards and remaining-card counts               |
-| `candidates.ts`     | Generates reasonable plays directly from the hand, without listing every legal action    |
-| `evaluation.ts`     | Compares the position after each play                                                    |
-| `parameters.ts`     | All strength parameters                                                                  |
-| `tactical-bot.ts`   | Entry point: picks the best play and validates it through the rules engine               |
-| `tactical-cases.ts` | Fixed hand cases                                                                         |
+| File                         | Purpose                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------- |
+| `hand-planner.ts`            | Groups the hand into the cheapest set of plays, including wildcards and straight flushes |
+| `public-memory.ts`           | Estimates who can beat a play, from unseen cards and remaining-card counts               |
+| `candidates.ts`              | Generates reasonable plays directly from the hand, without listing every legal action    |
+| `evaluation.ts`              | Compares the position after each play                                                    |
+| `inference*.ts`, `worlds.ts` | Infer hands and sample possible deals                                                    |
+| `search.ts`, `value-*.ts`    | Compare outcomes of each play with a trained value network                               |
+| `endgame*.ts`                | Endgame solving                                                                          |
+| `tribute-return.ts`          | Chooses the tribute card to return                                                       |
+| `parameters.ts`              | All strength parameters                                                                  |
+| `tactical-bot.ts`            | Entry point: picks the best play and validates it through the rules engine               |
+| `tactical-cases.ts`          | Fixed hand cases                                                                         |
 
-Score of a play = −(cost still needed to empty the remaining hand) + Σ(probability that a seat wins the trick × value of that seat taking the lead). Blocking, partnership, bombs and finishing all come out of this formula.
+Score of a play = −(cost still needed to empty the remaining hand) + Σ(probability that a seat wins the trick × value of that seat taking the lead). Blocking, partnership, bombs and finishing all come out of this formula. `tactical-v1` simply takes the best score; `tactical-v2` takes the top eight plus passing and compares them by looking ahead.
 
 Selectable strategies are registered in `table-strategies.ts`; the first one is the default. `tactical-v1` is the same formula without inference, look-ahead or endgame solving, and must stay unchanged: `table-strategies.test.ts` checks whole-game fingerprints. The product calls the strategy from `table-controller.ts`. If it returns no legal action, the game falls back to the old strategy, `normal-vNext`, so play never stops.
 
