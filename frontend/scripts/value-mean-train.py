@@ -111,4 +111,5 @@ for step in range(1, a.steps + 1):
     if step % every == 0:
         print(f"{step}/{a.steps} 组内 {loss / every:.4f}（{time.time() - began:.0f} 秒） {evaluate(w)}", flush=True)
         loss = 0.0
+        np.savez(a.out, **w)
 np.savez(a.out, **w)
