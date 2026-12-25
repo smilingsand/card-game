@@ -58,6 +58,9 @@ function generator(seed: number): () => number {
   };
 }
 
+/** 不随打法扰动的参数：抽样与残局的计算量、各项相信程度、估值的定义。 */
+const FIXED = /^(worlds|draft|inference|endgame|playoutWeight|valueWeight|headBonus)/;
+
 type Chooser = (view: TacticalView, game: TableGame) => { readonly action: TurnAction } | undefined;
 
 /** 抽一种打法；同队两人相同。 */
@@ -70,12 +73,10 @@ function styleOf(random: () => number): { readonly name: string; readonly choose
   const parameters = Object.fromEntries(
     Object.entries(DEFAULT_PARAMETERS).map(([key, value]: [string, number]) => [
       key,
-      ["worlds", "inferenceTrust", "inferenceInFormula", "valueWeight", "headBonus"].includes(key)
-        ? value
-        : value * Math.exp(spread * gaussian())
+      FIXED.test(key) ? value : value * Math.exp(spread * gaussian())
     ])
   ) as unknown as TacticalParameters;
-  const settings = { ...parameters, worlds };
+  const settings = { ...parameters, worlds, draftWorlds: worlds * 3, endgameWorlds: worlds };
   if (name === "old" && old) return { name, choose: (view) => old.chooseTacticalBotAction(view) };
   if (name === "vnext") return { name, choose: (_, game) => normalVNextStrategy.choose(game) };
   if (name === "casual") return { name, choose: casualChooser(random) };

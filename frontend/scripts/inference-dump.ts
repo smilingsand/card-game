@@ -8,6 +8,7 @@ import { closeSync, openSync, readFileSync, writeSync } from "node:fs";
 import type { Seat } from "../../packages/guandan-core/src/platform/types";
 import { applyAction } from "../../packages/guandan-core/src/games/guandan/turns";
 import { createTableGame } from "../../packages/guandan-core/src/games/guandan/table-controller";
+import { INFERENCE_WEIGHTS } from "../../packages/guandan-core/src/games/guandan/tactical/inference-weights";
 import {
   createHandModel,
   rankIndex
@@ -69,7 +70,18 @@ function write(table: Table, seed: number, styles: readonly string[]): void {
   const remaining = remainingCardCounts as Readonly<Record<Seat, number>>;
   const from = TURN_ORDER.indexOf(self);
   const seats = [1, 2, 3].map((step) => TURN_ORDER[(from + step) % 4]);
-  const memory = new PublicMemory(selfHand, publicActions ?? [], remaining, levelRank, levelIndex);
+  // 这里只取未见牌。换成线性系数，免得证据项数改变后、重训之前网络权重对不上。
+  const memory = new PublicMemory(
+    selfHand,
+    publicActions ?? [],
+    remaining,
+    levelRank,
+    levelIndex,
+    self,
+    0,
+    false,
+    INFERENCE_WEIGHTS
+  );
   const unseen = unseenKinds(memory.unseen);
   const evidence = gatherEvidence({
     self,
