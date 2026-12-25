@@ -1,7 +1,7 @@
 /**
  * 输局复盘：当前策略与只用评估公式的策略对战，挑出输掉的局，逐手检查当前策略的选择。
  * 每个候选都在随机重发的隐藏手牌上、由评估公式策略打完；先少量初筛，可疑的再用另一批牌复查。
- * node review.js <起始种子> <输局数> <输出文件>
+ * 用法（在 frontend 目录）：npx vite-node --script scripts/strategy-review.ts <起始种子> <输局数> <输出文件>
  */
 import { closeSync, openSync, writeSync } from "node:fs";
 import { constants, setPriority } from "node:os";
