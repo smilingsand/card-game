@@ -531,9 +531,10 @@ afterEach(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 test.each(MATCH_SEEDS)(
   "独立裁判核对整场比赛（种子 %i）：没有换牌、没有偷看，出牌、贡牌和升级都合规则",
-  (seed) => {
+  async (seed) => {
     let session = createTableSession(seed);
     for (let round = 1; round <= ROUNDS_PER_MATCH; round += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
       const finished = playRound(session, `种子 ${seed} 第 ${round} 局`);
       // 存档再读档，手牌也不能变。
       expect(

@@ -7,14 +7,45 @@
 ```bash
 npm --prefix frontend run guandan:arena                                     # 快速档：26 副牌、52 局，约 1–2 分钟
 npm --prefix frontend run guandan:arena -- --mode=full                      # 完整档：208 副牌，约 10 分钟
-npm --prefix frontend run guandan:arena -- --a=tactical-v1 --b=normal-vNext --start=1 --deals=100
+npm --prefix frontend run guandan:arena -- --a=current --b=P8-06 --start=500000000 --deals=2000 --jobs=4
 ```
 
-- 比较两组参数：`--a-parameters=文件 --b-parameters=文件`，文件是调参的输出，路径相对 `frontend/`。
-- 策略名：`tactical-v1`（当前使用）、`normal-vNext`（旧策略，原样保留）。要比较改动后的策略，先在 `strategy-arena-strategies.ts` 的 `STRATEGIES` 里登记一个新名称。
+- 参赛者：
+  - `current`：工作区里的策略。
+  - `P8-06`（P9 之前的线上版，主基准）、`P8-02`、`P8-01`：冻结的历史版本。
+  - `git:<提交或分支>`：任意历史版本；`dir:<仓库目录>`：另一个工作区。
+  - `normal-vNext`：更早的旧策略，很慢，只用少量副数。
+  - `casual`：随意玩家，粗略模拟业余打法，不能当作真人水平。
+- 开赛时先把策略打包成独立文件，之后改源码不影响正在进行的对战。
+- 比较两组参数：`--a-parameters=文件 --b-parameters=文件`，内容为 `{"parameters": {…}}`，只写要改的项，路径相对 `frontend/`。
+- `--jobs` 是进程数。多进程时耗时数字偏大；量耗时用 `--jobs=1`，且机器上没有别的任务。
+- 判断标准：头游率 95% 区间下限高于 50% 才算提升。调参用小种子，验收用 5 亿以上的种子，且每段只用一次。
 - 每副牌打两局、双方互换座位；级牌和首出者轮换；事件格式与正式游戏相同。
 - 置信区间以“一副牌”为单位计算，因为同一副牌的两局并不独立。
 - 旧策略占了绝大部分耗时：两张逢人配时它单次要数秒。`strategy-arena-legal.ts` 是仅供擂台使用的加速枚举，结果与产品枚举逐项一致，由 `strategy-arena.test.ts` 保证。
+
+## 输局复盘
+
+```bash
+cd frontend
+npx vite-node --script scripts/strategy-review.ts 61000000 12 ../temp/review.jsonl
+```
+
+让当前策略对“只用评估公式”的策略，挑出输掉的局，逐手把其他出法在重新发过的隐藏牌上打完，列出明显更好的选择。结果只是线索，改动仍要用对战证明。
+
+## 训练终局估值
+
+```bash
+cd frontend
+npx vite-node --script scripts/value-branch.ts -- --start=12000000 --games=2000 --out=../temp/b1
+python scripts/value-train.py --pairs ../temp/b1-p --data ../temp/b1-r --out ../temp/value.npz
+python scripts/value-export.py ../temp/value.npz <tactical 目录>
+npx vite-node --script scripts/value-judge.ts -- --strategy=<策略打包文件> --in=<留出牌谱>
+```
+
+- `value-branch.ts`：在对局中途让几种出法各走一步，再用同一副真实牌打完；同组结果之差就是训练目标。
+- 真实手牌只出现在离线训练里；游戏中同样位置填的是抽样得到的假设手牌。
+- 改了 `value-features.ts`、`world-features.ts` 或 `playout.ts` 后，输入含义随之改变，必须重新提取数据并重训。
 
 ## 调参
 

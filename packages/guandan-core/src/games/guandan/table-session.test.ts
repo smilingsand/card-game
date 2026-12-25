@@ -568,11 +568,13 @@ describe("打 A 过关与整场结束", () => {
   }, 180_000);
 });
 
-test("产品机器人连续打多局整场比赛：每步合法、含贡牌、不卡住、牌数守恒", () => {
+test("产品机器人连续打多局整场比赛：每步合法、含贡牌、不卡住、牌数守恒", async () => {
   let tributeRounds = 0;
   for (const seed of [11, 12, 13, 14]) {
     let session = createTableSession(seed);
     for (let round = 0; round < 8; round += 1) {
+      // 让出一次执行权，测试工具才能及时收到进度。
+      await new Promise((resolve) => setTimeout(resolve, 0));
       const dealt = Object.values(session.game.state.hands);
       expect(dealt.map((hand) => hand.length)).toEqual([27, 27, 27, 27]);
       expect(new Set(dealt.flat()).size).toBe(108);
