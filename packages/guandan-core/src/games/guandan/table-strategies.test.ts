@@ -1,0 +1,118 @@
+import { expect, it } from "vitest";
+import {
+  chooseTableBotAction,
+  chooseTableHintAction,
+  chooseTableStrategicDecision,
+  createTableGame,
+  submitTableAction,
+} from "./table-controller";
+import {
+  applyTableSessionAction,
+  createTableSession,
+  prepareNextTableSession,
+  type TableSession,
+} from "./table-session";
+import {
+  DEFAULT_TABLE_STRATEGY,
+  isTableStrategyId,
+  TABLE_STRATEGY_IDS,
+  type TableStrategyId,
+} from "./table-strategies";
+
+it("默认用最新的 tactical-v2，也可以选原来的 tactical-v1", () => {
+  expect(DEFAULT_TABLE_STRATEGY).toBe("tactical-v2");
+  expect(TABLE_STRATEGY_IDS).toEqual(["tactical-v2", "tactical-v1"]);
+  expect(isTableStrategyId("tactical-v1")).toBe(true);
+  for (const value of ["normal-vNext", "", undefined, 1])
+    expect(isTableStrategyId(value)).toBe(false);
+  const game = createTableGame(700900000);
+  expect(chooseTableStrategicDecision(game)?.reasons).toEqual(["tactical-v2"]);
+  for (const id of TABLE_STRATEGY_IDS) {
+    expect(chooseTableStrategicDecision(game, id)?.reasons).toEqual([id]);
+    expect(chooseTableHintAction(game, id)).toEqual(
+      chooseTableBotAction(game, id),
+    );
+  }
+});
+
+/** 同一手牌局里四家都用一种策略，记下每一步。 */
+function transcript(seed: number, strategy: TableStrategyId): string {
+  const levels = ["2", "3", "5", "6", "8", "10", "J", "K", "A"] as const;
+  let game = createTableGame(seed, {
+    levelRank: levels[seed % levels.length],
+    leader: (["east", "south", "west", "north"] as const)[seed % 4],
+  });
+  const steps: string[] = [];
+  while (!game.state.completed) {
+    const action = chooseTableBotAction(game, strategy)!;
+    steps.push(action.type === "pass" ? "-" : action.cardIds.join(","));
+    const result = submitTableAction(game, action);
+    if (!result.ok) throw new Error(result.code);
+    game = {
+      ...game,
+      state: result.state,
+      publicEvents: [
+        ...game.publicEvents,
+        {
+          sequence: game.publicEvents.length,
+          type: "action.applied",
+          actorId: action.actor,
+          payload: { action },
+        },
+      ],
+    };
+  }
+  return steps.join("|") + "|";
+}
+
+async function digest(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(bytes).slice(0, 8), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+it("tactical-v1 保持原样：整局出牌与线上旧版 d0c4f4b 的记录相同", async () => {
+  // 指纹由 d0c4f4b 的源码算出。改动共用代码后若这里失败，说明原版被连带改变了。
+  for (const [seed, expected] of [
+    [700900000, "c658a903b34480d9"],
+    [700900001, "c2e95b05d059973d"],
+    [700900002, "57f0f2c9c48a4889"],
+    [700900003, "947b14532465b65c"],
+  ] as const)
+    expect(await digest(transcript(seed, "tactical-v1"))).toBe(expected);
+}, 30_000);
+
+function finishRound(session: TableSession): TableSession {
+  let current = session;
+  while (!current.game.state.completed) {
+    const action = chooseTableBotAction(current.game, "tactical-v1")!;
+    const result = applyTableSessionAction(current, action);
+    if (!result.ok) throw new Error(result.code);
+    current = result.session;
+  }
+  return current;
+}
+
+it("机器人还贡按所选策略：v1 还最小的，v2 会挑别的牌", () => {
+  let returns = 0;
+  let different = 0;
+  for (let seed = 1; seed <= 12; seed += 1) {
+    const finished = finishRound(createTableSession(seed));
+    const [v1, v2] = (["tactical-v1", "tactical-v2"] as const).map(
+      (strategy) =>
+        // 四家都由机器人进贡、还贡。
+        prepareNextTableSession(finished, [], strategy).match,
+    );
+    expect(v2.submittedTributes).toEqual(v1.submittedTributes);
+    returns += v1.submittedReturns.length;
+    v1.submittedReturns.forEach((item, index) => {
+      if (item.cardId !== v2.submittedReturns[index].cardId) different += 1;
+    });
+  }
+  expect(returns).toBeGreaterThan(8);
+  expect(different).toBeGreaterThan(0);
+}, 30_000);

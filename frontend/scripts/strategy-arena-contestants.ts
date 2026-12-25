@@ -1,6 +1,6 @@
 /**
  * 参赛者解析：把策略打包成独立文件，对战开始后改动源码不影响结果。
- *   current          工作区里的策略（tactical-v1 是同义词）
+ *   current          工作区里的策略（tactical-v2 是同义词）；游戏里的 tactical-v1 即 P8-06
  *   normal-vNext     更早的旧策略，很慢
  *   casual           随意玩家，粗略模拟业余打法，见 strategy-casual.ts
  *   P8-06 等冻结版本   见 FROZEN
@@ -76,11 +76,12 @@ export async function resolveContestant(text: string, outDir: string): Promise<C
         `strategy-casual-${process.pid}.mjs`
       )
     };
+  if (text === "tactical-v1") return { name: text, module: await bundleRevision(FROZEN["P8-06"]) };
   if (FROZEN[text]) return { name: text, module: await bundleRevision(FROZEN[text]) };
   if (text.startsWith("git:"))
     return { name: text.replace(/[^\w.-]+/g, "_"), module: await bundleRevision(text.slice(4)) };
   const directory =
-    text === "current" || text === "tactical-v1"
+    text === "current" || text === "tactical-v2"
       ? ROOT
       : text.startsWith("dir:")
         ? resolve(text.slice(4))

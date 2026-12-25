@@ -147,3 +147,11 @@ export const DEFAULT_PARAMETERS: TacticalParameters = {
   endgamePrior: 0.1,
   endgameNoise: 5,
 };
+
+/** 只用评估公式：不推断、不推演、不精算，即 tactical-v1。 */
+export const FORMULA_PARAMETERS: TacticalParameters = {
+  ...DEFAULT_PARAMETERS,
+  inferenceTrust: 0,
+  worlds: 0,
+  endgameWorlds: 0,
+};

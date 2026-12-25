@@ -11,7 +11,8 @@ npm --prefix frontend run guandan:arena -- --a=current --b=P8-06 --start=5000000
 ```
 
 - 参赛者：
-  - `current`：工作区里的策略。
+  - `current`（同 `tactical-v2`）：工作区里的策略。
+  - `tactical-v1`：游戏里可选的原版策略，即 `P8-06`。
   - `P8-06`（P9 之前的线上版，主基准）、`P8-02`、`P8-01`：冻结的历史版本。
   - `git:<提交或分支>`：任意历史版本；`dir:<仓库目录>`：另一个工作区。
   - `normal-vNext`：更早的旧策略，很慢，只用少量副数。
@@ -117,4 +118,4 @@ npx vite-node --script scripts/world-check.ts --in=<留出牌谱> --drafts=120,1
 
 ## 旧策略
 
-`normal-vNext` 只用于离线对照，以及 `tactical-v1` 意外给不出合法动作时的兜底，产品里没有切换开关。线上版需要退回时，在 Vercel 重新发布之前的部署。
+`normal-vNext` 只用于离线对照，以及所选策略意外给不出合法动作时的兜底；产品里只能在 `tactical-v2` 和 `tactical-v1` 之间切换。线上版需要退回时，在 Vercel 重新发布之前的部署。

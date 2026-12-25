@@ -4,11 +4,13 @@ import {
   createTableSession,
   chooseTableBotAction,
   chooseTableHintAction,
+  DEFAULT_TABLE_STRATEGY,
   formatCard,
   formatInterpretation,
   getReturnChoices,
   getTributeChoices,
   getSelectedPlayActions,
+  isTableStrategyId,
   latestCompletedTrickActions,
   latestRecentActionsBySeat,
   parseSecureSeed,
@@ -21,6 +23,7 @@ import {
   submitTribute,
   type Seat,
   type TableSession,
+  type TableStrategyId,
   type TurnAction,
 } from "@card-game/guandan-core";
 import {
@@ -61,6 +64,13 @@ interface CommandRow extends Record<string, SqlStorageValue> {
   readonly response: string;
 }
 
+/** 记录策略名之前的房间，机器人还贡一律还最小的牌，即 tactical-v1 的办法。 */
+const LEGACY_TRIBUTE_STRATEGY: TableStrategyId = "tactical-v1";
+
+/**
+ * 机器人的还贡在重放时重新算出，所以可能引发还贡的事件都要记下当时的策略，
+ * 否则中途换策略后，重放会得到不同的手牌。
+ */
 type StoredEvent =
   | { readonly kind: "action"; readonly action: TurnAction }
   | {
@@ -71,6 +81,7 @@ type StoredEvent =
       readonly seat?: Seat;
       /** 提交当时全部真人座位；旧记录没有，按只有 `seat` 一位真人重放。 */
       readonly humanSeats?: readonly Seat[];
+      readonly strategy?: TableStrategyId;
     }
   | {
       readonly kind: "next-round";
@@ -78,6 +89,7 @@ type StoredEvent =
       /** 旧记录只记一位真人；新记录一律写 `humanSeats`。 */
       readonly humanSeat?: Seat;
       readonly humanSeats?: readonly Seat[];
+      readonly strategy?: TableStrategyId;
     }
   | {
       readonly kind: "restart-current-round";
@@ -85,6 +97,7 @@ type StoredEvent =
       /** 旧记录只记一位真人；新记录一律写 `humanSeats`。 */
       readonly humanSeat?: Seat;
       readonly humanSeats?: readonly Seat[];
+      readonly strategy?: TableStrategyId;
     }
   | {
       readonly kind: "test-complete-fixture";
@@ -168,13 +181,13 @@ async function decryptSeed(value: string, env: AuthorityEnv): Promise<string> {
 
 /**
  * 某个座位能看到的牌桌。`gameId` 只在发给玩家时传入；存档快照不传，
- * 以保持已存快照的既有格式。`withHint` 为本人附上出牌建议。
+ * 以保持已存快照的既有格式。`hintStrategy` 为本人附上按该策略给的出牌建议。
  */
 function view(
   session: TableSession,
   seat: Seat,
   gameId?: string,
-  withHint = false,
+  hintStrategy?: TableStrategyId,
 ) {
   const downstream: Record<Seat, Seat> = {
     south: "east",
@@ -294,7 +307,9 @@ function view(
     session.game.state.current === seat;
   // 提示与机器人用同一策略，且只依据本人可见的信息；只发给轮到出牌的本人。
   const hint =
-    withHint && canAct ? chooseTableHintAction(session.game) : undefined;
+    hintStrategy && canAct
+      ? chooseTableHintAction(session.game, hintStrategy)
+      : undefined;
   return {
     ...(gameId ? { gameId } : {}),
     seat,
@@ -501,6 +516,7 @@ export class AuthorityGameDurableObject {
           session,
           roundSeed,
           stored.humanSeats ?? stored.humanSeat ?? legacyHumanSeat,
+          stored.strategy ?? LEGACY_TRIBUTE_STRATEGY,
         );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");
@@ -513,12 +529,14 @@ export class AuthorityGameDurableObject {
                 stored.seat ?? legacyHumanSeat,
                 stored.cardId,
                 stored.humanSeats,
+                stored.strategy ?? LEGACY_TRIBUTE_STRATEGY,
               )
             : submitReturn(
                 session,
                 stored.seat ?? legacyHumanSeat,
                 stored.cardId,
                 stored.humanSeats,
+                stored.strategy ?? LEGACY_TRIBUTE_STRATEGY,
               );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");
@@ -532,6 +550,7 @@ export class AuthorityGameDurableObject {
           session,
           roundSeed,
           stored.humanSeats ?? stored.humanSeat ?? legacyHumanSeat,
+          stored.strategy ?? LEGACY_TRIBUTE_STRATEGY,
         );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");
@@ -758,6 +777,7 @@ export class AuthorityGameDurableObject {
     readonly seat: Seat;
     readonly kind: "tribute" | "return";
     readonly cardId: string;
+    readonly strategy: TableStrategyId;
     readonly commandId: string;
     readonly now: number;
     readonly byBot?: boolean;
@@ -770,6 +790,7 @@ export class AuthorityGameDurableObject {
         input.seat,
         input.cardId,
         humanSeats,
+        input.strategy,
       );
     } catch {
       return json({ error: "invalid_tribute_card" }, 422);
@@ -784,6 +805,7 @@ export class AuthorityGameDurableObject {
         cardId: input.cardId,
         seat: input.seat,
         humanSeats,
+        strategy: input.strategy,
       },
       commandId: input.commandId,
       response: {
@@ -922,6 +944,10 @@ export class AuthorityGameDurableObject {
         ? this.controllerSeat(payload.subjectId)
         : undefined;
     const isOwner = payload.subjectId === meta.ownerId;
+    // 由房间随每次请求给出，房间是唯一的保存处。
+    const strategy = isTableStrategyId(payload.strategy)
+      ? payload.strategy
+      : DEFAULT_TABLE_STRATEGY;
     if (!isOwner && !subjectSeat) return json({ error: "forbidden" }, 403);
     if (path === "/turn-status") {
       try {
@@ -1175,7 +1201,12 @@ export class AuthorityGameDurableObject {
       const humanSeats = this.humanSeats();
       let restarted: TableSession;
       try {
-        restarted = restartCurrentTableSession(session, roundSeed, humanSeats);
+        restarted = restartCurrentTableSession(
+          session,
+          roundSeed,
+          humanSeats,
+          strategy,
+        );
       } catch {
         return json({ error: "round_restart_rejected" }, 422);
       }
@@ -1187,6 +1218,7 @@ export class AuthorityGameDurableObject {
           kind: "restart-current-round",
           encryptedSeed: await encryptSeed(roundSeed, this.env),
           humanSeats,
+          strategy,
         },
         commandId: payload.commandId,
         response: {
@@ -1201,14 +1233,15 @@ export class AuthorityGameDurableObject {
     }
     if (path === "/view") {
       try {
-        return json(
-          view(
+        return json({
+          ...view(
             await this.restore(meta),
             subjectSeat ?? "south",
             meta.gameId,
-            true,
+            strategy,
           ),
-        );
+          botStrategy: strategy,
+        });
       } catch {
         return this.unavailableState();
       }
@@ -1256,6 +1289,7 @@ export class AuthorityGameDurableObject {
           session,
           nextSeed,
           humanSeats,
+          strategy,
         );
       } catch {
         return json({ error: "round_transition_rejected" }, 422);
@@ -1267,6 +1301,7 @@ export class AuthorityGameDurableObject {
           kind: "next-round",
           encryptedSeed: await encryptSeed(nextSeed, this.env),
           humanSeats,
+          strategy,
         },
         commandId: payload.commandId,
         response: {
@@ -1300,7 +1335,7 @@ export class AuthorityGameDurableObject {
           this.botControlled(item),
         );
         const choice =
-          absentSeat && automatedTributeChoice(session, absentSeat);
+          absentSeat && automatedTributeChoice(session, absentSeat, strategy);
         if (!absentSeat || !choice)
           return json({ error: "bot_not_controlling" }, 409);
         return this.submitTributeCard({
@@ -1308,6 +1343,7 @@ export class AuthorityGameDurableObject {
           session,
           seat: absentSeat,
           ...choice,
+          strategy,
           commandId: payload.commandId,
           now: payload.now,
           byBot: true,
@@ -1317,7 +1353,7 @@ export class AuthorityGameDurableObject {
       if (!this.botControlled(seat))
         return json({ error: "bot_not_controlling" }, 409);
       const decisionStartedAt = Date.now();
-      const action = chooseTableBotAction(session.game);
+      const action = chooseTableBotAction(session.game, strategy);
       const decisionDurationMs = Date.now() - decisionStartedAt;
       if (!action || action.actor !== seat)
         return json({ error: "bot_action_unavailable" }, 422);
@@ -1388,6 +1424,7 @@ export class AuthorityGameDurableObject {
         seat: subjectSeat,
         kind: payload.kind,
         cardId: payload.cardIds[0],
+        strategy,
         commandId: payload.commandId,
         now: payload.now,
       });

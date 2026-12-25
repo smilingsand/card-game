@@ -16,8 +16,9 @@ import {
   formatCard,
   formatInterpretation,
   getSelectedPlayActions,
-  TABLE_STRATEGY,
-  type TableGame
+  DEFAULT_TABLE_STRATEGY,
+  type TableGame,
+  type TableStrategyId
 } from "@card-game/guandan-core";
 import {
   applyTableSessionAction,
@@ -61,6 +62,7 @@ import { MatchResult } from "./components/table/MatchResult";
 import { RulesDialog } from "./components/table/RulesDialog";
 import { PublicActions, type PublicActionView } from "./components/table/PublicActions";
 import { SeatView } from "./components/table/SeatView";
+import { StrategySelect } from "./components/table/StrategySelect";
 import { TableView } from "./components/table/TableView";
 import { useCardSelection } from "./components/table/useCardSelection";
 import {
@@ -140,6 +142,8 @@ function SoloApp({
     clearSelection,
     toggleCard: updateCardSelection
   } = useCardSelection(game.state.hands[HUMAN_SEAT]);
+  /** 机器人和提示共用；不写入存档，每次进入都从最新策略开始。 */
+  const [strategy, setStrategy] = useState<TableStrategyId>(DEFAULT_TABLE_STRATEGY);
   const [message, setMessage] = useState("请选择手牌后出牌。");
   const [rulesOpen, setRulesOpen] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
@@ -204,7 +208,7 @@ function SoloApp({
     )
       return;
     const timer = window.setTimeout(() => {
-      const action = chooseTableBotAction(game);
+      const action = chooseTableBotAction(game, strategy);
       if (!action) {
         setMessage(`${seatName[game.state.current]}没有可执行的合法动作。`);
         return;
@@ -217,13 +221,13 @@ function SoloApp({
       setSession(result.session);
     }, botThinkDelayMs(game.publicEvents.length));
     return () => window.clearTimeout(timer);
-  }, [game, session]);
+  }, [game, session, strategy]);
 
   useEffect(() => {
     if (!game.state.completed || winner) return;
     const timer = window.setTimeout(() => {
       try {
-        setSession((current) => prepareNextTableSession(current));
+        setSession((current) => prepareNextTableSession(current, HUMAN_SEAT, strategy));
         clearSelection();
         setMessage("本局已结算，正在准备下一局。");
       } catch {
@@ -231,7 +235,7 @@ function SoloApp({
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [clearSelection, game.state.completed, winner]);
+  }, [clearSelection, game.state.completed, strategy, winner]);
 
   const hand = reconcileHumanDisplayOrder(
     session.humanDisplayOrder,
@@ -363,7 +367,7 @@ function SoloApp({
     const cardId = selectedCardIds[0];
     if (!cardId) return;
     try {
-      setSession(submitSouthTribute(session, cardId));
+      setSession(submitSouthTribute(session, cardId, strategy));
       clearSelection();
       setMessage("已提交进贡牌，正在处理其余贡牌。");
     } catch {
@@ -375,7 +379,7 @@ function SoloApp({
     const cardId = selectedCardIds[0];
     if (!cardId) return;
     try {
-      setSession(submitSouthReturn(session, cardId));
+      setSession(submitSouthReturn(session, cardId, strategy));
       clearSelection();
       setMessage("已提交还贡牌，下一局开始。");
     } catch {
@@ -434,9 +438,14 @@ function SoloApp({
   };
 
   const restartCurrentRound = () => {
-    setSession(restartCurrentTableSession(session, newSeed()));
+    setSession(restartCurrentTableSession(session, newSeed(), HUMAN_SEAT, strategy));
     clearSelection();
     setMessage("已重新发当前局手牌，贡牌和先手已重新计算。");
+  };
+
+  const changeStrategy = (next: TableStrategyId) => {
+    setStrategy(next);
+    setMessage(`机器人和提示已改用 ${next}，从下一手起生效。`);
   };
 
   const displayPositions = createDisplayPositions(HUMAN_SEAT);
@@ -487,7 +496,7 @@ function SoloApp({
     },
     onPass: () => submit({ type: "pass", actor: HUMAN_SEAT }),
     onHint: () => {
-      const hint = chooseTableHintAction(game);
+      const hint = chooseTableHintAction(game, strategy);
       if (!hint || hint.type !== "play") {
         setMessage(hint ? "提示：建议过牌。" : "规则引擎没有提供可提示的出牌。");
         return;
@@ -504,9 +513,7 @@ function SoloApp({
       <header>
         <div className="game-title">
           <h1>单人本地掼蛋</h1>
-          <span className="preview-profile" aria-label="机器人策略">
-            （策略：{TABLE_STRATEGY.id}）
-          </span>
+          <StrategySelect value={strategy} onChange={changeStrategy} />
         </div>
         <button type="button" onClick={() => setRulesOpen(true)} aria-haspopup="dialog">
           规则

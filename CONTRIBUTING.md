@@ -4,7 +4,7 @@
 
 Thanks for your interest in improving the project.
 
-The rules engine, game table and multiplayer mode are complete, and the bot strategy `tactical-v1` now has one consistent way of evaluating plays. Two kinds of contributions are most welcome: **hands where the bot's play felt wrong to a person**, and **strategy improvements that address a known limit**.
+The rules engine, game table and multiplayer mode are complete, and the bot strategy `tactical-v2` now has one consistent way of evaluating plays. Two kinds of contributions are most welcome: **hands where the bot's play felt wrong to a person**, and **strategy improvements that address a known limit**.
 
 The strategic target is deliberately practical:
 
@@ -40,7 +40,7 @@ The code is in `packages/guandan-core/src/games/guandan/tactical/`:
 
 Score of a play = −(cost still needed to empty the remaining hand) + Σ(probability that a seat wins the trick × value of that seat taking the lead). Blocking, partnership, bombs and finishing all come out of this formula.
 
-The product calls the strategy from `table-controller.ts`. If it returns no legal action, the game falls back to the old strategy, `normal-vNext`, so play never stops.
+Selectable strategies are registered in `table-strategies.ts`; the first one is the default. `tactical-v1` is the same formula without inference, look-ahead or endgame solving, and must stay unchanged: `table-strategies.test.ts` checks whole-game fingerprints. The product calls the strategy from `table-controller.ts`. If it returns no legal action, the game falls back to the old strategy, `normal-vNext`, so play never stops.
 
 ## 3. Hard Requirements
 
@@ -95,7 +95,7 @@ npm.cmd --prefix frontend run test:core -- tactical
 npm.cmd --prefix frontend run guandan:arena
 ```
 
-The current strategy already finishes first in over 96% of games against the old one, so that comparison no longer shows small gains. Register your version as a new strategy in `frontend/scripts/strategy-arena-strategies.ts` and play it directly against `tactical-v1`; for parameter-only changes, use `--a-parameters=file`. Do not accept a change on seeds that were used for tuning. See [`frontend/scripts/README.md`](frontend/scripts/README.md) (Chinese) for the options.
+The current strategy already finishes first in over 96% of games against the old one, so that comparison no longer shows small gains. Play your version directly against the current one with `--a=current --b=git:main`; for parameter-only changes, use `--a-parameters=file`. Do not accept a change on seeds that were used for tuning. See [`frontend/scripts/README.md`](frontend/scripts/README.md) (Chinese) for the options.
 
 4. **Human play**: in the end, the plays have to look reasonable to a person.
 

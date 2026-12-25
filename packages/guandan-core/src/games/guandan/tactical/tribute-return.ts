@@ -1,6 +1,11 @@
 // Shared Guandan core source.
 import type { Card } from "../../../platform/types";
-import { createHandModel, rankIndex, type LevelRank } from "./hand-model";
+import {
+  createHandModel,
+  rankIndex,
+  strengthOf,
+  type LevelRank,
+} from "./hand-model";
 import { DEFAULT_PARAMETERS } from "./parameters";
 import { prepare } from "./tactical-bot";
 
@@ -48,4 +53,17 @@ export function chooseTributeReturn(
       (left, right) =>
         left.cost - right.cost || (left.card.id < right.card.id ? -1 : 1),
     )[0]?.card;
+}
+
+/** tactical-v1 的还贡：可还的牌里最小的一张。 */
+export function lowestTributeReturn(
+  choices: readonly Card[],
+  levelRank: LevelRank,
+): Card | undefined {
+  const strength = (card: Card) =>
+    strengthOf(rankIndex(card.rank), rankIndex(levelRank));
+  return [...choices].sort(
+    (left, right) =>
+      strength(left) - strength(right) || left.id.localeCompare(right.id),
+  )[0];
 }

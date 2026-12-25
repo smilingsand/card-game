@@ -15,6 +15,11 @@ import { projectPublicActions } from "./public-action-projection";
 import { getLegalActions } from "./legal-actions";
 import { recognizePatterns, type PatternInterpretation } from "./patterns";
 import { getCompleteLegalCandidates } from "./rule-complete-legal-actions";
+import {
+  DEFAULT_TABLE_STRATEGY,
+  TABLE_STRATEGIES,
+  type TableStrategyId,
+} from "./table-strategies";
 import { chooseTacticalBotAction } from "./tactical/tactical-bot";
 import {
   applyAction,
@@ -26,12 +31,6 @@ import {
 
 const SEATS: readonly Seat[] = ["east", "south", "west", "north"];
 const INITIAL_LEVEL_RANK = "2" as const;
-/**
- * 单机、联机和提示共用的出牌策略；界面、协议和代码都用这个名称。
- * 旧策略 normal-vNext 只作离线对照，以及新策略意外给不出合法动作时的兜底。
- */
-export const TABLE_STRATEGY = { id: "tactical-v1" } as const;
-export type TableStrategyProfile = typeof TABLE_STRATEGY.id;
 
 export interface NormalVNextPreviewDiagnostic {
   readonly action: TurnAction;
@@ -231,15 +230,18 @@ export function inspectTableNormalVNext(
   };
 }
 
-/** tactical-v1 自行生成候选，因此不必先做耗时的全量合法动作枚举。 */
-function chooseTacticalDecision(game: TableGame) {
+/** 策略自行生成候选，因此不必先做耗时的全量合法动作枚举。 */
+function chooseTacticalDecision(game: TableGame, strategy: TableStrategyId) {
   try {
-    const decision = chooseTacticalBotAction({
-      ...createTableBotView(game, []),
-      highest: game.state.highest,
-    });
+    const decision = chooseTacticalBotAction(
+      {
+        ...createTableBotView(game, []),
+        highest: game.state.highest,
+      },
+      TABLE_STRATEGIES[strategy].parameters,
+    );
     return decision && validateAction(game.state, decision.action).ok
-      ? { ...decision, reasons: ["tactical-v1"] as readonly string[] }
+      ? { ...decision, reasons: [strategy] as readonly string[] }
       : undefined;
   } catch {
     // 策略出错不应卡住牌局；离线对战直接调用策略，错误会在那里暴露。
@@ -247,10 +249,13 @@ function chooseTacticalDecision(game: TableGame) {
   }
 }
 
-/** 新策略给不出合法动作时退回旧策略，保证牌局不中断。 */
-export function chooseTableStrategicDecision(game: TableGame) {
+/** 所选策略给不出合法动作时退回 normal-vNext，保证牌局不中断。 */
+export function chooseTableStrategicDecision(
+  game: TableGame,
+  strategy: TableStrategyId = DEFAULT_TABLE_STRATEGY,
+) {
   return (
-    chooseTacticalDecision(game) ??
+    chooseTacticalDecision(game, strategy) ??
     chooseNormalVNextBotAction(
       createTableBotView(game, getLegalBotActions(game)),
     )
@@ -258,12 +263,18 @@ export function chooseTableStrategicDecision(game: TableGame) {
 }
 
 /** 人类提示只选中建议牌，评分和机器人领出/跟牌完全一致。 */
-export function chooseTableHintAction(game: TableGame): TurnAction | undefined {
-  return chooseTableStrategicDecision(game)?.action;
+export function chooseTableHintAction(
+  game: TableGame,
+  strategy?: TableStrategyId,
+): TurnAction | undefined {
+  return chooseTableStrategicDecision(game, strategy)?.action;
 }
 
-export function chooseTableBotAction(game: TableGame): TurnAction | undefined {
-  return chooseTableStrategicDecision(game)?.action;
+export function chooseTableBotAction(
+  game: TableGame,
+  strategy?: TableStrategyId,
+): TurnAction | undefined {
+  return chooseTableStrategicDecision(game, strategy)?.action;
 }
 
 export function formatCard(card: Card): string {

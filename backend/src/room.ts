@@ -1,7 +1,9 @@
 import {
   botThinkDelayMs,
-  TABLE_STRATEGY,
+  DEFAULT_TABLE_STRATEGY,
+  isTableStrategyId,
   type Seat,
+  type TableStrategyId,
 } from "@card-game/guandan-core";
 
 export interface RoomEnv {
@@ -196,6 +198,9 @@ export class RoomDurableObject {
     this.ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS diagnostic_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)",
     );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS room_settings (id INTEGER PRIMARY KEY CHECK(id=1), bot_strategy TEXT NOT NULL)",
+    );
   }
 
   private meta(): MetaRow | undefined {
@@ -214,6 +219,23 @@ export class RoomDurableObject {
     ];
     return SEATS.map((seat) => rows.find((row) => row.seat === seat)!).filter(
       Boolean,
+    );
+  }
+
+  /** 整桌机器人和提示共用的策略；没选过的房间（含旧房间）用最新的。 */
+  private botStrategy(): TableStrategyId {
+    const stored = [
+      ...this.ctx.storage.sql.exec<{ botStrategy: string }>(
+        "SELECT bot_strategy as botStrategy FROM room_settings WHERE id=1",
+      ),
+    ][0]?.botStrategy;
+    return isTableStrategyId(stored) ? stored : DEFAULT_TABLE_STRATEGY;
+  }
+
+  private saveBotStrategy(strategy: TableStrategyId): void {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO room_settings (id, bot_strategy) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET bot_strategy=excluded.bot_strategy",
+      strategy,
     );
   }
 
@@ -251,9 +273,11 @@ export class RoomDurableObject {
   }
 
   private projection(meta: MetaRow): Record<string, unknown> {
+    const botStrategy = this.botStrategy();
     return {
       roomId: meta.roomId,
       phase: meta.phase,
+      botStrategy,
       seats: this.seats().map((row) =>
         row.subjectId
           ? {
@@ -266,7 +290,7 @@ export class RoomDurableObject {
           : {
               seat: row.seat,
               controller: "bot",
-              strategy: TABLE_STRATEGY.id,
+              strategy: botStrategy,
               ready: true,
             },
       ),
@@ -361,6 +385,7 @@ export class RoomDurableObject {
       throw new Error("authority_unavailable");
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec("DELETE FROM diagnostic_events");
+      this.ctx.storage.sql.exec("DELETE FROM room_settings");
       this.ctx.storage.sql.exec("DELETE FROM bot_tasks");
       this.ctx.storage.sql.exec("DELETE FROM seat_takeovers");
       this.ctx.storage.sql.exec("DELETE FROM presence");
@@ -379,6 +404,7 @@ export class RoomDurableObject {
       method: "POST",
       body: JSON.stringify({
         subjectId: `room:${meta.roomId}`,
+        strategy: this.botStrategy(),
         now: body.now,
         ...body,
       }),
@@ -584,6 +610,7 @@ export class RoomDurableObject {
           candidates.length === 0
         ) {
           this.ctx.storage.transactionSync(() => {
+            this.ctx.storage.sql.exec("DELETE FROM room_settings");
             this.ctx.storage.sql.exec("DELETE FROM seat_requests");
             this.ctx.storage.sql.exec("DELETE FROM presence");
             this.ctx.storage.sql.exec("DELETE FROM seat_takeovers");
@@ -938,6 +965,9 @@ export class RoomDurableObject {
       if (!name) return json({ error: "invalid_display_name" }, 422);
       if (payload.seat !== undefined && !isSeat(payload.seat))
         return json({ error: "invalid_seat" }, 422);
+      const { botStrategy } = payload;
+      if (botStrategy !== undefined && !isTableStrategyId(botStrategy))
+        return json({ error: "invalid_strategy" }, 422);
       const roomId =
         typeof payload.roomId === "string" &&
         /^[A-Za-z0-9_-]{22}$/u.test(payload.roomId)
@@ -958,6 +988,7 @@ export class RoomDurableObject {
           subjectId,
           codeHash,
         );
+        if (botStrategy) this.saveBotStrategy(botStrategy);
         for (const current of SEATS) {
           this.ctx.storage.sql.exec(
             "INSERT INTO seats (seat, subject_id, display_name, display_name_key, ready) VALUES (?, ?, ?, ?, 0)",
@@ -997,6 +1028,7 @@ export class RoomDurableObject {
       path !== "/internal-complete-round" &&
       path !== "/restart-match" &&
       path !== "/restart-round" &&
+      path !== "/bot-strategy" &&
       path !== "/close"
     )
       return json({ error: "room_already_started" }, 409);
@@ -1106,7 +1138,11 @@ export class RoomDurableObject {
       // made deterministic fixtures race their controlled `now` with Date.now.
       return this.authority(meta).fetch("https://authority.internal/view", {
         method: "POST",
-        body: JSON.stringify({ subjectId, now: payload.now }),
+        body: JSON.stringify({
+          subjectId,
+          strategy: this.botStrategy(),
+          now: payload.now,
+        }),
       });
     }
     if (path === "/internal-diagnostics") {
@@ -1181,6 +1217,7 @@ export class RoomDurableObject {
           method: "POST",
           body: JSON.stringify({
             subjectId,
+            strategy: this.botStrategy(),
             now: payload.now,
             commandId: payload.commandId,
             expectedEventSequence: payload.expectedEventSequence,
@@ -1281,6 +1318,18 @@ export class RoomDurableObject {
       }
       await this.notifyRealtime(meta.roomId).catch(() => undefined);
       return this.roomResponse(this.meta()!, subjectId);
+    }
+    if (path === "/bot-strategy") {
+      if (subjectId !== meta.ownerId) return json({ error: "forbidden" }, 403);
+      const { botStrategy } = payload;
+      if (!isTableStrategyId(botStrategy))
+        return json({ error: "invalid_strategy" }, 422);
+      this.ctx.storage.transactionSync(() => {
+        this.saveBotStrategy(botStrategy);
+        this.append({ type: "room.bot_strategy_changed", botStrategy });
+      });
+      await this.notifyRealtime(meta.roomId).catch(() => undefined);
+      return this.roomResponse(meta, subjectId);
     }
     if (path === "/ready") {
       this.ctx.storage.transactionSync(() => {

@@ -35,7 +35,11 @@ import {
   isRequiredTributeCard,
   type TributeReturn,
 } from "./tribute";
-import { chooseTributeReturn } from "./tactical/tribute-return";
+import {
+  DEFAULT_TABLE_STRATEGY,
+  TABLE_STRATEGIES,
+  type TableStrategyId,
+} from "./table-strategies";
 import type { TurnAction, TurnResult, TurnState } from "./turns";
 import type { StrategyMatchContext } from "./bot-view";
 
@@ -489,16 +493,17 @@ function returnValue(
   );
 }
 
-/** 机器人还贡：收下已亮出的贡牌后，在不大于 10 的牌里选还掉最不伤手牌的一张。 */
+/** 机器人还贡：在不大于 10 的牌里，按所选策略的办法挑一张。 */
 function botReturnCard(
   session: TableSession,
   obligation: TributePlan["obligations"][number],
+  strategy: TableStrategyId,
 ): import("../../platform/types").Card | undefined {
   const { levelRank } = session.match;
   const hand = cardsForHands(session.game)[obligation.to];
   const tribute = session.game.cardsById.get(obligation.cardId);
   if (!tribute) throw new TableSaveError("tribute card is missing");
-  return chooseTributeReturn(
+  return TABLE_STRATEGIES[strategy].chooseReturn(
     hand,
     tribute,
     hand.filter((card) => canReturnTributeCard(card, levelRank)),
@@ -509,6 +514,7 @@ function botReturnCard(
 function advanceAutomatedTribute(
   session: TableSession,
   humanSeats: HumanSeats,
+  strategy: TableStrategyId,
 ): TableSession {
   let match = session.match;
   if (match.tributePhase === "ready") return session;
@@ -541,7 +547,7 @@ function advanceAutomatedTribute(
         )
       )
         continue;
-      const choice = botReturnCard(session, obligation);
+      const choice = botReturnCard(session, obligation, strategy);
       if (!choice)
         throw new TableSaveError("recipient has no legal return card");
       submittedReturns.push({
@@ -626,8 +632,9 @@ export function getTributeChoices(
 export function submitSouthTribute(
   session: TableSession,
   cardId: string,
+  strategy?: TableStrategyId,
 ): TableSession {
-  return submitTribute(session, "south", cardId);
+  return submitTribute(session, "south", cardId, "south", strategy);
 }
 
 /**
@@ -639,6 +646,7 @@ export function submitTribute(
   seat: import("../../platform/types").Seat,
   cardId: string,
   humanSeats: HumanSeats = seat,
+  strategy: TableStrategyId = DEFAULT_TABLE_STRATEGY,
 ): TableSession {
   const obligation = session.match.tributePlan.obligations.find(
     (item) => item.from === seat,
@@ -658,6 +666,7 @@ export function submitTribute(
       submittedTributes: [...session.match.submittedTributes, cardId],
     }),
     humanSeats,
+    strategy,
   );
 }
 
@@ -693,8 +702,9 @@ export function getReturnChoices(
 export function submitSouthReturn(
   session: TableSession,
   cardId: string,
+  strategy?: TableStrategyId,
 ): TableSession {
-  return submitReturn(session, "south", cardId);
+  return submitReturn(session, "south", cardId, "south", strategy);
 }
 
 /** Records one human-controlled seat's return, then resolves all bot exchanges. */
@@ -703,6 +713,7 @@ export function submitReturn(
   seat: import("../../platform/types").Seat,
   cardId: string,
   humanSeats: HumanSeats = seat,
+  strategy: TableStrategyId = DEFAULT_TABLE_STRATEGY,
 ): TableSession {
   const obligation = session.match.tributePlan.obligations.find(
     (item) => item.to === seat,
@@ -718,6 +729,7 @@ export function submitReturn(
       ],
     }),
     humanSeats,
+    strategy,
   );
 }
 
@@ -736,6 +748,7 @@ export function pendingTributeSeats(
 export function automatedTributeChoice(
   session: TableSession,
   seat: import("../../platform/types").Seat,
+  strategy: TableStrategyId = DEFAULT_TABLE_STRATEGY,
 ):
   { readonly kind: "tribute" | "return"; readonly cardId: string } | undefined {
   if (getTributeChoices(session, seat).length > 0) {
@@ -749,7 +762,7 @@ export function automatedTributeChoice(
   const obligation = session.match.tributePlan.obligations.find(
     (item) => item.to === seat,
   );
-  const card = obligation && botReturnCard(session, obligation);
+  const card = obligation && botReturnCard(session, obligation, strategy);
   return card && { kind: "return", cardId: card.id };
 }
 
@@ -760,11 +773,13 @@ export function automatedTributeChoice(
 export function prepareNextTableSession(
   session: TableSession,
   humanSeats: HumanSeats = "south",
+  strategy: TableStrategyId = DEFAULT_TABLE_STRATEGY,
 ): TableSession {
   return prepareNextTableSessionWithRoundSeed(
     session,
     nextRoundSeed(session.seed, session.match.roundNumber + 1),
     humanSeats,
+    strategy,
   );
 }
 
@@ -776,16 +791,23 @@ export function prepareNextTableSessionWithSecureSeed(
   session: TableSession,
   roundSeed: SecureSeed,
   humanSeats: HumanSeats = "south",
+  strategy: TableStrategyId = DEFAULT_TABLE_STRATEGY,
 ): TableSession {
   if (roundSeed === session.match.roundSeed)
     throw new TableSaveError("next round must use a new secure seed");
-  return prepareNextTableSessionWithRoundSeed(session, roundSeed, humanSeats);
+  return prepareNextTableSessionWithRoundSeed(
+    session,
+    roundSeed,
+    humanSeats,
+    strategy,
+  );
 }
 
 function prepareNextTableSessionWithRoundSeed(
   session: TableSession,
   roundSeed: TableSeed,
   humanSeats: HumanSeats,
+  strategy: TableStrategyId,
 ): TableSession {
   const finish = session.match.currentFinish ?? session.game.state.finished;
   if (!session.game.state.completed || finish.length !== 4)
@@ -826,7 +848,7 @@ function prepareNextTableSessionWithRoundSeed(
   );
   return tributePlan.kind === "none"
     ? prepared
-    : advanceAutomatedTribute(prepared, humanSeats);
+    : advanceAutomatedTribute(prepared, humanSeats, strategy);
 }
 
 /**
@@ -837,6 +859,7 @@ export function restartCurrentTableSession(
   session: TableSession,
   roundSeed: TableSeed,
   humanSeats: HumanSeats = "south",
+  strategy: TableStrategyId = DEFAULT_TABLE_STRATEGY,
 ): TableSession {
   assertMatchContinues(session);
   const leader = session.match.previousFinish?.[0] ?? "south";
@@ -875,7 +898,7 @@ export function restartCurrentTableSession(
   );
   return tributePlan.kind === "none"
     ? restarted
-    : advanceAutomatedTribute(restarted, humanSeats);
+    : advanceAutomatedTribute(restarted, humanSeats, strategy);
 }
 
 export function serializeTableSession(session: TableSession): TableSave {

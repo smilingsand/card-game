@@ -7,8 +7,8 @@ import { projectSeatsForViewer } from "./seat-projection";
 const seats: RoomProjection["seats"] = [
   { seat: "south", controller: "human", displayName: "南", ready: true },
   { seat: "east", controller: "human", displayName: "东", ready: true },
-  { seat: "north", controller: "bot", strategy: "tactical-v1", ready: true },
-  { seat: "west", controller: "bot", strategy: "tactical-v1", ready: true }
+  { seat: "north", controller: "bot", strategy: "tactical-v2", ready: true },
+  { seat: "west", controller: "bot", strategy: "tactical-v2", ready: true }
 ];
 
 const game: GameProjection = {
@@ -306,9 +306,9 @@ describe("共享多人牌桌适配器", () => {
   it("renders every public action in the active trick and names only the highest play", () => {
     const botSeats: RoomProjection["seats"] = [
       { seat: "south", controller: "human", displayName: "曹操", ready: true },
-      { seat: "east", controller: "bot", strategy: "tactical-v1", ready: true },
-      { seat: "north", controller: "bot", strategy: "tactical-v1", ready: true },
-      { seat: "west", controller: "bot", strategy: "tactical-v1", ready: true }
+      { seat: "east", controller: "bot", strategy: "tactical-v2", ready: true },
+      { seat: "north", controller: "bot", strategy: "tactical-v2", ready: true },
+      { seat: "west", controller: "bot", strategy: "tactical-v2", ready: true }
     ];
     render(
       <MultiplayerTable

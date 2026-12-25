@@ -93,7 +93,7 @@ test("P3-05: 受控房间以 1–4 真人和机器人空座开始，且不泄露
         }),
         expect.objectContaining({
           controller: "bot",
-          strategy: "tactical-v1",
+          strategy: "tactical-v2",
         }),
       ]),
     );
@@ -392,7 +392,7 @@ test("P3-05: 开始矩阵覆盖 1、2、3、4 名真人", async () => {
       expect(
         room.seats.filter(
           (seat) =>
-            seat.controller === "bot" && seat.strategy === "tactical-v1",
+            seat.controller === "bot" && seat.strategy === "tactical-v2",
         ),
       ).toHaveLength(4 - playerCount);
     }

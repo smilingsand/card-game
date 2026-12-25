@@ -4,7 +4,7 @@
 
 感谢你对本项目的关注。
 
-规则引擎、牌桌和多人对局都已完成，机器人策略 `tactical-v1` 也已有统一的评估方法。目前最欢迎两类贡献：**真人觉得别扭的牌例**，以及**针对已知局限的策略改进**。
+规则引擎、牌桌和多人对局都已完成，机器人策略 `tactical-v2` 也已有统一的评估方法。目前最欢迎两类贡献：**真人觉得别扭的牌例**，以及**针对已知局限的策略改进**。
 
 策略目标很务实：
 
@@ -34,13 +34,13 @@
 | `public-memory.ts`  | 记牌：由没见过的牌和剩余张数，推算各家能否压住某手牌   |
 | `candidates.ts`     | 从手牌直接生成合理的出法，不做全量枚举                 |
 | `evaluation.ts`     | 比较每种出法之后的局面                                 |
-| `parameters.ts`     | 全部强度参数                                           |
+| `parameters.ts`     | 全部强度参数；`tactical-v1` 就是其中只用评估公式的那组 |
 | `tactical-bot.ts`   | 入口：选出最好的一手，并交给规则引擎校验               |
 | `tactical-cases.ts` | 固定牌例                                               |
 
 每种出法的得分 = −剩余手牌还要付出的代价 + 各家赢得这一轮的概率 × 各自拿到牌权的价值。拦截、配合、炸弹和收尾都由这个式子得出。
 
-产品从 `table-controller.ts` 调用策略。策略给不出合法动作时，会退回旧策略 `normal-vNext`，牌局不会中断。
+可选的策略登记在 `table-strategies.ts`，第一个是默认值。产品从 `table-controller.ts` 调用策略。`tactical-v1` 必须保持原样，由 `table-strategies.test.ts` 的整局指纹检查。策略给不出合法动作时，会退回旧策略 `normal-vNext`，牌局不会中断。
 
 ## 3. 必须遵守的约束
 
@@ -95,7 +95,7 @@ npm.cmd --prefix frontend run test:core -- tactical
 npm.cmd --prefix frontend run guandan:arena
 ```
 
-当前策略对旧策略的头游率已经超过 96%，再和旧策略比，看不出小的进步。请把改动后的版本作为新策略登记到 `frontend/scripts/strategy-arena-strategies.ts`，直接和 `tactical-v1` 对战；只改参数时，可以用 `--a-parameters=文件`。调参用过的种子不要再用来验收。用法见 [`frontend/scripts/README.md`](frontend/scripts/README.md)。
+当前策略对旧策略的头游率已经超过 96%，再和旧策略比，看不出小的进步。请用 `--a=current` 直接和当前版本（`--b=git:main`）对战；只改参数时，可以用 `--a-parameters=文件`。调参用过的种子不要再用来验收。用法见 [`frontend/scripts/README.md`](frontend/scripts/README.md)。
 
 4. **人工试玩**：最终以出牌看起来是否合理为准。
 

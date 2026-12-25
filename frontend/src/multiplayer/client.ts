@@ -1,4 +1,4 @@
-import type { Card, Seat, TableStrategyProfile } from "@card-game/guandan-core";
+import type { Card, Seat, TableStrategyId } from "@card-game/guandan-core";
 
 export const MULTIPLAYER_PROTOCOL_VERSION = "p3-ws-v1";
 const HEARTBEAT_INTERVAL_MS = 10_000;
@@ -8,7 +8,7 @@ export interface RoomSeatProjection {
   readonly seat: Seat;
   readonly controller: "human" | "bot";
   readonly displayName?: string;
-  readonly strategy?: TableStrategyProfile;
+  readonly strategy?: TableStrategyId;
   readonly ready: boolean;
   readonly isHost?: boolean;
 }
@@ -17,6 +17,8 @@ export interface RoomProjection {
   readonly roomId: string;
   readonly phase: "lobby" | "started";
   readonly seats: readonly RoomSeatProjection[];
+  /** 整桌的机器人和“提示”共用的策略，由房主选择。 */
+  readonly botStrategy: TableStrategyId;
   /** 本人坐哪，由服务端告知；大厅里不能靠“谁是房主”去猜。 */
   readonly viewerSeat?: Seat;
 }
@@ -28,6 +30,8 @@ interface RoomResponse {
 
 export interface GameProjection {
   readonly gameId?: string;
+  /** 房间当前的机器人策略；开局后只刷新牌局，房主换了策略要靠它告诉其他人。 */
+  readonly botStrategy?: TableStrategyId;
   readonly seat: Seat;
   readonly eventSequence: number;
   readonly hand: readonly Card[];
@@ -88,7 +92,11 @@ export interface GameProjection {
 
 export interface MultiplayerClient {
   createSession(): Promise<void>;
-  createRoom(input: { readonly displayName: string; readonly seat: Seat }): Promise<{
+  createRoom(input: {
+    readonly displayName: string;
+    readonly seat: Seat;
+    readonly botStrategy: TableStrategyId;
+  }): Promise<{
     readonly room: RoomProjection;
     readonly inviteCode: string;
   }>;
@@ -101,6 +109,8 @@ export interface MultiplayerClient {
   getRoom(roomId: string): Promise<RoomProjection>;
   ready(roomId: string): Promise<RoomProjection>;
   start(roomId: string): Promise<RoomProjection>;
+  /** 仅房主可用；大厅里和对局中都可以换，从机器人的下一手起生效。 */
+  setBotStrategy(roomId: string, botStrategy: TableStrategyId): Promise<RoomProjection>;
   closeRoom(roomId: string): Promise<void>;
   leaveRoom(roomId: string): Promise<void>;
   restartMatch(input: {
@@ -222,6 +232,11 @@ export function createHttpMultiplayerClient(fetchImpl: FetchLike = fetch): Multi
     },
     async start(roomId) {
       return roomFrom(await post<RoomResponse>(`/v1/rooms/${roomId}/start`, {}));
+    },
+    async setBotStrategy(roomId, botStrategy) {
+      return roomFrom(
+        await post<RoomResponse>(`/v1/rooms/${roomId}/bot-strategy`, { botStrategy })
+      );
     },
     async closeRoom(roomId) {
       await post(`/v1/rooms/${roomId}/close`, {});

@@ -44,22 +44,28 @@ The rules live in [`packages/guandan-core/src/games/guandan/`](packages/guandan-
 
 ## Bot Strategy Status
 
-Bots in both single-player and multiplayer games use the **`tactical-v1`** strategy. The Hint button uses it too. It replaces `normal-vNext`, which is kept only as an offline baseline and as a safety fallback.
+A drop-down at the top left of the table selects the bot strategy. The Hint button follows the same choice:
+
+- **`tactical-v2`** (default, latest): takes the best few plays from `tactical-v1`, infers what each player may hold, looks ahead, and solves endgames more precisely. When returning a tribute card it picks the one that hurts its hand least.
+- **`tactical-v1`**: the original strategy, using only the four steps below.
+
+In single-player games you can switch at any time, effective from the next play. A multiplayer table shares one strategy, chosen by the host. The older `normal-vNext` is kept only as an offline baseline and as a safety fallback.
 
 The bot uses only what a real player can see: its own hand, cards already played, remaining-card counts, and the current trick. It does **not** inspect hidden cards in other players' hands.
 
-It decides in four steps:
+Both strategies share these four basic steps:
 
 1. **Group the hand** into the cheapest set of plays;
 2. **Track public cards** to estimate who can beat a given play;
 3. **Compare the position after each candidate play**, weighing blocking, partnership, bomb timing and finishing together;
 4. **Validate** the chosen action through the rules engine.
 
-| Check                                                       | Result                                                                                                                   |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Against the old strategy, 416 games, seats swapped per deal | Finished first in 96.2% of games (95% CI 94.3%–98.0%)                                                                    |
-| Decision time                                               | 95% under 10 ms                                                                                                          |
-| Independent referee, 1,280 rounds and 45,631 plays          | No card was ever played that was not in the hand; shuffling the other players' hidden cards never changed a bot's choice |
+| Check                                                                     | Result                                                                                                                   |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `tactical-v2` against `tactical-v1`, 4,000 games, seats swapped           | Finished first in 62.1% of games (95% CI 60.9%–63.2%)                                                                    |
+| `tactical-v1` against the old strategy, 416 games, seats swapped per deal | Finished first in 96.2% of games (95% CI 94.3%–98.0%)                                                                    |
+| Decision time                                                             | 95% under 10 ms                                                                                                          |
+| Independent referee, 1,280 rounds and 45,631 plays                        | No card was ever played that was not in the hand; shuffling the other players' hidden cards never changed a bot's choice |
 
 This shows the bot is clearly stronger than the old one and does not cheat. It does **not** show that it matches a skilled human; there are no statistics against human players yet.
 

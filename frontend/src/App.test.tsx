@@ -7,6 +7,7 @@ import type { StorageBoundary } from "@card-game/guandan-core";
 import {
   applyTableSessionAction,
   chooseTableBotAction,
+  chooseTableHintAction,
   createTableSession,
   getSouthTributeChoices,
   matchWinner,
@@ -16,7 +17,8 @@ import {
   type MatchTeam,
   type Seat,
   type TableSave,
-  type TableSession
+  type TableSession,
+  type TableStrategyId
 } from "@card-game/guandan-core";
 import { getLegalSingleActions } from "@card-game/guandan-core";
 
@@ -146,11 +148,35 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: "掼蛋游戏" })).toBeInTheDocument();
   });
 
-  it("牌桌展示当前策略的名称", async () => {
-    render(<App initialMode="solo" storage={memoryStorage()} />);
-    await waitFor(() =>
-      expect(screen.getByLabelText("机器人策略")).toHaveTextContent("（策略：tactical-v1）")
+  it("左上角可以选机器人策略：默认最新，提示随之改变，重新进入恢复默认", async () => {
+    const hintIds = (session: TableSession, strategy: TableStrategyId) => {
+      const hint = chooseTableHintAction(session.game, strategy);
+      return hint?.type === "play" ? hint.cardIds : [];
+    };
+    // 找一副两种策略建议张数不同的牌，才能看出切换确实生效。
+    const session = Array.from({ length: 80 }, (_, seed) => createTableSession(seed)).find(
+      (item) => hintIds(item, "tactical-v1").length !== hintIds(item, "tactical-v2").length
     );
+    if (!session) throw new Error("expected hands where the strategies differ");
+    const { container } = render(
+      <App initialMode="solo" storage={memoryStorage(serializeTableSession(session))} />
+    );
+    await screen.findByText("已继续上次未完成的对局。");
+    const select = screen.getByRole("combobox", { name: "机器人策略" });
+    expect(select).toHaveValue("tactical-v2");
+    expect(within(select).getAllByRole("option")).toHaveLength(2);
+    for (const strategy of ["tactical-v2", "tactical-v1"] as const) {
+      fireEvent.change(select, { target: { value: strategy } });
+      fireEvent.click(screen.getByRole("button", { name: "提示" }));
+      expect(container.querySelectorAll('.human-seat button[aria-pressed="true"]')).toHaveLength(
+        hintIds(session, strategy).length
+      );
+    }
+    expect(select).toHaveValue("tactical-v1");
+
+    fireEvent.click(screen.getByRole("button", { name: "退出" }));
+    fireEvent.click(screen.getByRole("button", { name: "单人掼蛋游戏" }));
+    expect(screen.getByRole("combobox", { name: "机器人策略" })).toHaveValue("tactical-v2");
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("机器人决策耗时")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("机器人决策诊断")).not.toBeInTheDocument();

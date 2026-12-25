@@ -1,6 +1,6 @@
 // Shared Guandan core source.
 /**
- * tactical-v1：理牌 → 记牌 → 比较各种出法之后的局面 → 残局精算或抽样推演 → 选择。
+ * tactical-v2：理牌 → 记牌 → 比较各种出法之后的局面 → 残局精算或抽样推演 → 选择。
  * 输入只含自己的手牌和公开信息；同一局面必得同一选择。
  */
 import type { PatternInterpretation } from "../patterns";

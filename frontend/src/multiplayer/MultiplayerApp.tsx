@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { TABLE_STRATEGY, type Seat } from "@card-game/guandan-core";
+import { DEFAULT_TABLE_STRATEGY, type Seat, type TableStrategyId } from "@card-game/guandan-core";
 import {
   createHttpMultiplayerClient,
   type GameProjection,
@@ -7,6 +7,7 @@ import {
   type RoomProjection
 } from "./client";
 import { RulesDialog } from "../components/table/RulesDialog";
+import { StrategySelect } from "../components/table/StrategySelect";
 import { MultiplayerTable } from "./MultiplayerTable";
 
 const PRESET_NAMES = [
@@ -127,6 +128,9 @@ export function MultiplayerApp({
   const [displayName, setDisplayName] = useState<string>(PRESET_NAMES[0]);
   const [customName, setCustomName] = useState("");
   const [seat, setSeat] = useState<Seat>("south");
+  /** 建房前先选好的策略；进入房间后以房间的为准。 */
+  const [draftStrategy, setDraftStrategy] = useState<TableStrategyId>(DEFAULT_TABLE_STRATEGY);
+  const [strategyPending, setStrategyPending] = useState(false);
   const [roomId, setRoomId] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [room, setRoom] = useState<RoomProjection>();
@@ -183,6 +187,11 @@ export function MultiplayerApp({
     eventSequenceRef.current = nextGame.eventSequence;
     setGame(nextGame);
     setEventSequence(nextGame.eventSequence);
+    const { botStrategy } = nextGame;
+    if (botStrategy)
+      setRoom((current) =>
+        current && current.botStrategy !== botStrategy ? { ...current, botStrategy } : current
+      );
   }, []);
 
   const refreshGameProjection = useMemo(
@@ -332,7 +341,11 @@ export function MultiplayerApp({
 
   const create = () =>
     void withSession(async () => {
-      const created = await client.createRoom({ displayName: name, seat });
+      const created = await client.createRoom({
+        displayName: name,
+        seat,
+        botStrategy: draftStrategy
+      });
       setRoomId(created.room.roomId);
       onRoomChange?.(created.room.roomId);
       setInviteCode(created.inviteCode);
@@ -458,6 +471,22 @@ export function MultiplayerApp({
         setRestartPending(false);
       });
   };
+  const changeStrategy = (next: TableStrategyId) => {
+    if (!room) return setDraftStrategy(next);
+    if (!isHost || strategyPending) return;
+    setStrategyPending(true);
+    void client
+      .setBotStrategy(room.roomId, next)
+      .then(async (updated) => {
+        setRoom(updated);
+        // 提示由服务端按房间策略给出，换策略后要重新取。
+        if (updated.phase === "started" && !tableExitedRef.current)
+          await refreshGameProjection(updated.roomId);
+        setNotice(`机器人和提示已改用 ${updated.botStrategy}，从下一手起生效。`);
+      })
+      .catch((error) => setNotice(messageFor(error)))
+      .finally(() => setStrategyPending(false));
+  };
   const exitTable = () => {
     tableExitedRef.current = true;
     setTableExited(true);
@@ -493,9 +522,12 @@ export function MultiplayerApp({
       <header>
         <div className="game-title">
           <h1>多人联网掼蛋</h1>
-          <span className="preview-profile" aria-label="机器人策略">
-            （策略：{TABLE_STRATEGY.id}）
-          </span>
+          <StrategySelect
+            value={room?.botStrategy ?? draftStrategy}
+            onChange={changeStrategy}
+            disabled={hasRoom && (!isHost || strategyPending)}
+            title={hasRoom && !isHost ? "整桌共用一个策略，由房主选择" : undefined}
+          />
         </div>
         <button type="button" onClick={() => setRulesOpen(true)} aria-haspopup="dialog">
           规则

@@ -8,11 +8,12 @@ import { projectSeatsForViewer } from "./seat-projection";
 const room: RoomProjection = {
   roomId: "room-123",
   phase: "lobby",
+  botStrategy: "tactical-v2",
   seats: [
     { seat: "south", controller: "human", displayName: "曹操", ready: false, isHost: true },
-    { seat: "east", controller: "bot", strategy: "tactical-v1", ready: true },
-    { seat: "north", controller: "bot", strategy: "tactical-v1", ready: true },
-    { seat: "west", controller: "bot", strategy: "tactical-v1", ready: true }
+    { seat: "east", controller: "bot", strategy: "tactical-v2", ready: true },
+    { seat: "north", controller: "bot", strategy: "tactical-v2", ready: true },
+    { seat: "west", controller: "bot", strategy: "tactical-v2", ready: true }
   ]
 };
 
@@ -42,6 +43,9 @@ function fakeClient(): MultiplayerClient {
     getRoom: vi.fn().mockResolvedValue(room),
     ready: vi.fn().mockResolvedValue(readyRoom),
     start: vi.fn().mockResolvedValue(room),
+    setBotStrategy: vi
+      .fn()
+      .mockImplementation((_id, botStrategy) => Promise.resolve({ ...room, botStrategy })),
     closeRoom: vi.fn().mockResolvedValue(undefined),
     leaveRoom: vi.fn().mockResolvedValue(undefined),
     restartMatch: vi.fn().mockResolvedValue(startedRoom),
@@ -82,12 +86,63 @@ describe("多人前端", () => {
     expect(screen.getByLabelText("多人大厅")).toBeInTheDocument();
   });
 
-  it("创建房间仅发送名称和逻辑座位，并展示机器人空座", async () => {
+  it("建房前可先选策略，进房后房主可以改", async () => {
+    const client = fakeClient();
+    vi.mocked(client.createRoom).mockImplementation(({ botStrategy }) =>
+      Promise.resolve({ room: { ...room, botStrategy }, inviteCode: "invite-123" })
+    );
+    render(<MultiplayerApp client={client} onExit={() => undefined} />);
+    const select = screen.getByRole("combobox", { name: "机器人策略" });
+    expect(select).toHaveValue("tactical-v2");
+    fireEvent.change(select, { target: { value: "tactical-v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
+    await screen.findByLabelText("逻辑座位");
+    expect(client.createRoom).toHaveBeenCalledWith({
+      displayName: "曹操",
+      seat: "south",
+      botStrategy: "tactical-v1"
+    });
+    expect(select).toHaveValue("tactical-v1");
+
+    fireEvent.change(select, { target: { value: "tactical-v2" } });
+    await waitFor(() => expect(select).toHaveValue("tactical-v2"));
+    expect(client.setBotStrategy).toHaveBeenCalledWith("room-123", "tactical-v2");
+    expect(screen.getByText(/已改用 tactical-v2/)).toBeInTheDocument();
+  });
+
+  it("非房主只能看策略；对局中房主换策略后，随牌局刷新更新", async () => {
+    const client = fakeClient();
+    vi.mocked(client.getRoom).mockResolvedValue({
+      ...startedRoom,
+      seats: room.seats.map((item) => (item.seat === "south" ? { ...item, isHost: false } : item))
+    });
+    vi.mocked(client.getGameView).mockResolvedValue({ ...startedGame, botStrategy: "tactical-v2" });
+    let onEvent: (() => void) | undefined;
+    vi.mocked(client.connect).mockImplementation((input) => {
+      onEvent = () => input.onEvent();
+      return () => undefined;
+    });
+    render(<MultiplayerApp client={client} initialRoomId="room-123" onExit={() => undefined} />);
+    const select = screen.getByRole("combobox", { name: "机器人策略" });
+    await waitFor(() => expect(client.connect).toHaveBeenCalled());
+    await waitFor(() => expect(select).toBeDisabled());
+    expect(select).toHaveValue("tactical-v2");
+
+    vi.mocked(client.getGameView).mockResolvedValue({ ...startedGame, botStrategy: "tactical-v1" });
+    act(() => onEvent?.());
+    await waitFor(() => expect(select).toHaveValue("tactical-v1"));
+  });
+
+  it("创建房间仅发送名称、逻辑座位和策略，并展示机器人空座", async () => {
     const client = fakeClient();
     render(<MultiplayerApp client={client} onExit={() => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
     await waitFor(() =>
-      expect(client.createRoom).toHaveBeenCalledWith({ displayName: "曹操", seat: "south" })
+      expect(client.createRoom).toHaveBeenCalledWith({
+        displayName: "曹操",
+        seat: "south",
+        botStrategy: "tactical-v2"
+      })
     );
     const seats = screen.getByLabelText("逻辑座位");
     expect(seats.querySelectorAll("[data-seat]")).toHaveLength(4);
