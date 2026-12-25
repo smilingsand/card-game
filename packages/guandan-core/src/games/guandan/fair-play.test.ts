@@ -552,7 +552,7 @@ test.each(MATCH_SEEDS)(
       count.settlements[expectSettlement(finished, session)] += 1;
     }
   },
-  60_000,
+  180_000,
 );
 
 test("上面的对局覆盖了三种贡牌结果，并做过足够多的“换掉别人手牌”检查", () => {

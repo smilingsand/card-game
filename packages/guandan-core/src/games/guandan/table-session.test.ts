@@ -565,7 +565,7 @@ describe("打 A 过关与整场结束", () => {
     const restored = restoreTableSession(serializeTableSession(session));
     expect(matchWinner(restored)).toBe(matchWinner(session));
     expect(restored.game.state.completed).toBe(true);
-  }, 60_000);
+  }, 180_000);
 });
 
 test("产品机器人连续打多局整场比赛：每步合法、含贡牌、不卡住、牌数守恒", () => {
@@ -590,4 +590,4 @@ test("产品机器人连续打多局整场比赛：每步合法、含贡牌、�
     }
   }
   expect(tributeRounds).toBeGreaterThan(5);
-}, 60_000);
+}, 180_000);

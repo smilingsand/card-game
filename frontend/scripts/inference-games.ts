@@ -27,16 +27,7 @@ import {
   rankTacticalDecisions,
   type TacticalView
 } from "../../packages/guandan-core/src/games/guandan/tactical/tactical-bot";
-import {
-  createHandModel,
-  rankIndex
-} from "../../packages/guandan-core/src/games/guandan/tactical/hand-model";
-import {
-  isBombType,
-  PARTNER,
-  TURN_ORDER
-} from "../../packages/guandan-core/src/games/guandan/tactical/public-memory";
-import { quickSplit } from "../../packages/guandan-core/src/games/guandan/tactical/quick-split";
+import { casualChooser } from "./strategy-casual";
 import { normalVNextStrategy } from "./strategy-arena-runner";
 import { dealOf, encodeAction, Table } from "./value-log";
 
@@ -68,47 +59,6 @@ function generator(seed: number): () => number {
 }
 
 type Chooser = (view: TacticalView, game: TableGame) => { readonly action: TurnAction } | undefined;
-
-/** 随意的玩家：每种出法按“剩几手、用掉多大的牌、是否用炸弹”打分，各项轻重因人而异。 */
-function casualChooser(random: () => number): Chooser {
-  const between = (low: number, high: number) => low + (high - low) * random();
-  const perStrength = between(0.02, 0.2);
-  const eagerness = between(-0.6, 1);
-  const bombCost = between(0.3, 3);
-  const urgentBomb = between(0, 3);
-  const yielding = between(0.3, 3);
-  const noise = between(0.05, 0.5);
-  return (view) => {
-    const levelIndex = rankIndex(view.levelRank);
-    const mate = PARTNER[view.selfSeat];
-    const foeLeft = Math.min(
-      ...TURN_ORDER.filter((seat) => seat !== view.selfSeat && seat !== mate)
-        .map((seat) => view.remainingCardCounts[seat])
-        .filter((count) => count > 0)
-    );
-    const groupsAfter = (used: ReadonlySet<string>) => {
-      const rest = view.selfHand.filter((card) => !used.has(card.id));
-      const split = quickSplit(createHandModel(rest, view.levelRank), levelIndex);
-      return split.groups.length - split.bombs.length;
-    };
-    const before = groupsAfter(new Set());
-    let best: { action: TurnAction; score: number } | undefined;
-    for (const { action } of rankTacticalActions(view, DEFAULT_PARAMETERS, 40)) {
-      let score = noise * random();
-      if (action.type === "play") {
-        const { type, comparisonKey } = action.interpretation;
-        score += before - groupsAfter(new Set(action.cardIds)) - 1;
-        if (action.cardIds.length === view.selfHand.length) score += 100;
-        else if (isBombType(type)) score += (foeLeft <= 10 ? urgentBomb : 0) - bombCost;
-        else score -= perStrength * Math.max(0, (comparisonKey.at(-1) ?? 0) - 6);
-        if (view.highest) score += eagerness;
-        if (view.highestSeat === mate) score -= yielding;
-      }
-      if (!best || score > best.score) best = { action, score };
-    }
-    return best;
-  };
-}
 
 /** 抽一种打法；同队两人相同。 */
 function styleOf(random: () => number): { readonly name: string; readonly choose: Chooser } {

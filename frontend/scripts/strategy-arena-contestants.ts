@@ -2,6 +2,7 @@
  * 参赛者解析：把策略打包成独立文件，对战开始后改动源码不影响结果。
  *   current          工作区里的策略（tactical-v1 是同义词）
  *   normal-vNext     更早的旧策略，很慢
+ *   casual           随意玩家，粗略模拟业余打法，见 strategy-casual.ts
  *   P8-06 等冻结版本   见 FROZEN
  *   git:<提交或分支>   任意历史版本
  *   dir:<仓库目录>     另一个工作区（如 git worktree）里的策略
@@ -66,6 +67,15 @@ async function bundleRevision(revision: string): Promise<string> {
 
 export async function resolveContestant(text: string, outDir: string): Promise<Contestant> {
   if (text === "normal-vNext") return { name: text };
+  if (text === "casual")
+    return {
+      name: text,
+      module: await bundle(
+        resolve(import.meta.dirname, "strategy-casual.ts"),
+        outDir,
+        `strategy-casual-${process.pid}.mjs`
+      )
+    };
   if (FROZEN[text]) return { name: text, module: await bundleRevision(FROZEN[text]) };
   if (text.startsWith("git:"))
     return { name: text.replace(/[^\w.-]+/g, "_"), module: await bundleRevision(text.slice(4)) };
@@ -77,7 +87,7 @@ export async function resolveContestant(text: string, outDir: string): Promise<C
         : undefined;
   if (!directory)
     throw new Error(
-      `未知策略 ${text}，可选：current、normal-vNext、${Object.keys(FROZEN).join("、")}、git:<提交>、dir:<目录>`
+      `未知策略 ${text}，可选：current、normal-vNext、casual、${Object.keys(FROZEN).join("、")}、git:<提交>、dir:<目录>`
     );
   mkdirSync(outDir, { recursive: true });
   const name = text.startsWith("dir:") ? `dir-${directory.split(/[\\/]/).at(-1)}` : "current";
