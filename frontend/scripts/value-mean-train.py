@@ -1,7 +1,7 @@
 """在“运行时的样子”上微调终局估值：每个候选的得分是几副假设牌面的平均，按平均值的误差训练。
 
 用法：python value-mean-train.py --rows 前缀...（value-worlds.ts 的输出）--init 权重.npz --out 权重.npz
-      [--worlds 8] [--steps 1500] [--rate 1e-4] [--anchor 0]
+      [--worlds 8] [--steps 1500] [--rate 1e-4] [--anchor 0] [--teachers 网络.npz ...]
 真实手牌训练的网络在假设的手牌上会失准；这里直接以最终用法的误差为目标。
 组号末位为 9 的组只作验证。--anchor 为拉回初始权重的强度。
 """
@@ -22,6 +22,7 @@ ap.add_argument("--groups", type=int, default=96)
 ap.add_argument("--rate", type=float, default=1e-4)
 ap.add_argument("--anchor", type=float, default=0.0)
 ap.add_argument("--state-weight", type=float, default=0.25)
+ap.add_argument("--teachers", nargs="*", default=[], help="给出时改为学它们输出的平均（把几个网络压缩成一个）")
 ap.add_argument("--seed", type=int, default=1)
 a = ap.parse_args()
 OWN, EACH, K = a.own, a.each, a.worlds
@@ -89,12 +90,15 @@ def evaluate(w):
 
 w = {k: v.astype(np.float32) for k, v in np.load(a.init).items()}
 start = {k: v.copy() for k, v in w.items()}
+teachers = [{k: v.astype(np.float32) for k, v in np.load(f).items()} for f in a.teachers]
 m = {k: np.zeros_like(v) for k, v in w.items()}
 s = {k: np.zeros_like(v) for k, v in w.items()}
 print("起点", evaluate(w), flush=True)
 began = time.time(); loss = 0.0; every = max(1, a.steps // 6)
 for step in range(1, a.steps + 1):
     x, t, g = fetch([train[i] for i in rng.choice(len(train), a.groups, replace=False)])
+    if teachers:
+        t = sum(forward(net, x)[-1] for net in teachers) / len(teachers)
     own, worlds, h1, h2, p = forward(w, x)
     e = p - t
     d = centered(e, g)
