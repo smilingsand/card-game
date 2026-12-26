@@ -230,4 +230,15 @@ export const TACTICAL_CASES: readonly TacticalCase[] = [
     },
     accept: (action) => action !== "pair:3 3",
   },
+  {
+    id: "H1",
+    name: "最后一手 ♣7653 加逢人配，按同花顺出，不当普通顺子（用户试玩反馈）",
+    scenario: {
+      level: "J",
+      self: "west",
+      hand: "7c 6c 5c Jh 3c",
+      counts: { east: 18, north: 15, south: 21 },
+    },
+    accept: (action) => action.startsWith("straight-flush:"),
+  },
 ];

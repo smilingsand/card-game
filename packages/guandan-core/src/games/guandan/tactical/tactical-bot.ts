@@ -7,12 +7,12 @@ import type { PatternInterpretation } from "../patterns";
 import { recognizePatterns } from "../patterns";
 import type { BotView } from "../bot-view";
 import type { TurnAction } from "../turns";
-import { generateCandidates, type Candidate } from "./candidates";
+import { generateCandidates, playOf, type Candidate } from "./candidates";
 import { isEndgame, solveOptions } from "./endgame";
 import { SURE_WIN, TacticalEvaluator } from "./evaluation";
 import { changeCard, createHandModel, rankIndex } from "./hand-model";
 import { DEFAULT_PARAMETERS, type TacticalParameters } from "./parameters";
-import { isBombType, PARTNER, PublicMemory, type Play } from "./public-memory";
+import { isBombType, PARTNER, PublicMemory } from "./public-memory";
 import { searchOptions } from "./search";
 import { assumeWorlds } from "./worlds";
 
@@ -33,12 +33,6 @@ export interface TacticalDecision {
   readonly action: TurnAction;
   readonly score: number;
 }
-
-export const playOf = (highest: PatternInterpretation): Play => ({
-  type: highest.type,
-  size: highest.cardIds.length,
-  strength: highest.comparisonKey.at(-1) ?? 0,
-});
 
 /** 交给规则层识别；同一组牌有多种解释时取与候选一致的那一种。 */
 function toAction(

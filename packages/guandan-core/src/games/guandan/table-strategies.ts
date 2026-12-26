@@ -40,7 +40,7 @@ export const TABLE_STRATEGIES: Readonly<
     parameters: DEFAULT_PARAMETERS,
     chooseReturn: chooseTributeReturn,
   },
-  /** 只用评估公式；还最小的一张。出牌与 P8-06（d0c4f4b）逐手相同。 */
+  /** 只用评估公式；还最小的一张。出牌同 P8-06（d0c4f4b），只多了逢人配按最大解释出牌的修正（P14）。 */
   "tactical-v1": {
     parameters: FORMULA_PARAMETERS,
     chooseReturn: (_hand, _tribute, choices, levelRank) =>

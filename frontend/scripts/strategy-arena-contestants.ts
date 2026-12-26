@@ -1,6 +1,6 @@
 /**
  * 参赛者解析：把策略打包成独立文件，对战开始后改动源码不影响结果。
- *   current          工作区里的策略（tactical-v2 是同义词）；游戏里的 tactical-v1 即 P8-06
+ *   current          工作区里的策略（tactical-v2 是同义词）；tactical-v1 即冻结的 P8-06，不含 P14 对逢人配的修正
  *   normal-vNext     更早的旧策略，很慢
  *   casual           随意玩家，粗略模拟业余打法，见 strategy-casual.ts
  *   P8-06 等冻结版本   见 FROZEN

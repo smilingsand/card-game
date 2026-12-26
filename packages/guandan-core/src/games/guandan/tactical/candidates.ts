@@ -4,6 +4,7 @@
  * 花色上优先用掉对同花顺帮助最小的牌。规则裁决不在这里进行。
  */
 import type { Card } from "../../../platform/types";
+import type { PatternInterpretation } from "../patterns";
 import type { Play } from "./public-memory";
 import {
   ACE,
@@ -21,6 +22,13 @@ import {
 export interface Candidate extends Play {
   readonly cards: readonly Card[];
 }
+
+/** 规则层的牌型解释整理成评估所需的形式。 */
+export const playOf = (item: PatternInterpretation): Play => ({
+  type: item.type,
+  size: item.cardIds.length,
+  strength: item.comparisonKey.at(-1) ?? 0,
+});
 
 const rankAtRun = (value: number) => (value === 1 ? ACE : value - 2);
 /** 炸弹的层级：同花顺介于五张和六张炸弹之间；普通牌型为 0。 */
@@ -205,7 +213,50 @@ export function generateCandidates(
   const jokers = [...byRank[SMALL_JOKER], ...byRank[BIG_JOKER]];
   if (jokers.length === 4)
     add({ type: "four-jokers", strength: 4, size: 4 }, jokers);
-  return [...result.values()];
+  const candidates = [...result.values()];
+  return wilds.length > 0
+    ? candidates.map((candidate) => readStrongest(candidate, level))
+    : candidates;
+}
+
+/** 用了逢人配的一组牌可能有几种解释，取最大的，如同花顺不当顺子出。 */
+function readStrongest(candidate: Candidate, level: LevelRank): Candidate {
+  const { cards, type, size, strength } = candidate;
+  const naturals = cards.filter((card) => !isWildcard(card, level));
+  if (size < 5 || type === "normal-bomb" || naturals.length === size)
+    return candidate;
+  const counts = new Map<number, number>();
+  for (const card of naturals) {
+    const rank = rankIndex(card.rank);
+    counts.set(rank, (counts.get(rank) ?? 0) + 1);
+  }
+  if (type === "three-with-pair") {
+    // 逢人配够补时，两个点数里较大的当三张；王只能当对子。
+    const levelIndex = rankIndex(level);
+    const spare = size - naturals.length;
+    const best = [...counts]
+      .filter(([rank, count]) => rank <= ACE && 3 - count <= spare)
+      .map(([rank]) => strengthOf(rank, levelIndex));
+    return { ...candidate, strength: Math.max(strength, ...best) };
+  }
+  // 连续牌型：在仍能包住所有自然牌的前提下，把最高端推到最大。
+  const each =
+    type === "steel-plate" ? 3 : type === "three-consecutive-pairs" ? 2 : 1;
+  const length = size / each;
+  let high = 14;
+  for (; high > strength; high -= 1) {
+    let covered = 0;
+    for (let value = high - length + 1; value <= high; value += 1)
+      covered += counts.get(rankAtRun(value)) ?? 0;
+    if (covered === naturals.length) break;
+  }
+  const flush =
+    each === 1 && naturals.every((card) => card.suit === naturals[0].suit);
+  return {
+    ...candidate,
+    type: flush ? "straight-flush" : type,
+    strength: high,
+  };
 }
 
 /** 每张牌参与多少个（现成或差一张的）同花顺，供选花色时避让。 */

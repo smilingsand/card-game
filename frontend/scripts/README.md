@@ -12,7 +12,7 @@ npm --prefix frontend run guandan:arena -- --a=current --b=P8-06 --start=5000000
 
 - 参赛者：
   - `current`（同 `tactical-v2`）：工作区里的策略。
-  - `tactical-v1`：游戏里可选的原版策略，即 `P8-06`。
+  - `tactical-v1`：冻结的原版策略，即 `P8-06`；游戏里的 v1 另含 P14 对逢人配的修正。
   - `P8-06`（P9 之前的线上版，主基准）、`P8-02`、`P8-01`：冻结的历史版本。
   - `git:<提交或分支>`：任意历史版本；`dir:<仓库目录>`：另一个工作区。
   - `normal-vNext`：更早的旧策略，很慢，只用少量副数。
