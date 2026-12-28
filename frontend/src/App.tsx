@@ -144,7 +144,7 @@ function SoloApp({
   const [handLayout, setHandLayout] = useState<HandLayout>("stacked");
   const [applyPwaUpdate, setApplyPwaUpdate] = useState<() => void>();
   const [visibleTrickStart, setVisibleTrickStart] = useState<VisibleTrickStart>({
-    roundNumber: session.match.roundNumber,
+    roundSeed: session.match.roundSeed,
     eventIndex: 0
   });
   const clearedTrickKeyRef = useRef<string | undefined>(undefined);
@@ -264,23 +264,23 @@ function SoloApp({
       ? `${game.publicEvents.length}:${game.state.current}:${game.state.finished.join("-")}`
       : undefined;
   useEffect(() => {
-    if (visibleTrickStart.roundNumber === session.match.roundNumber) return;
+    if (visibleTrickStart.roundSeed === session.match.roundSeed) return;
     clearedTrickKeyRef.current = undefined;
-    setVisibleTrickStart({ roundNumber: session.match.roundNumber, eventIndex: 0 });
-  }, [session.match.roundNumber, visibleTrickStart.roundNumber]);
+    setVisibleTrickStart({ roundSeed: session.match.roundSeed, eventIndex: 0 });
+  }, [session.match.roundSeed, visibleTrickStart.roundSeed]);
   useEffect(() => {
     if (!clearedTrickKey || clearedTrickKeyRef.current === clearedTrickKey) return;
     clearedTrickKeyRef.current = clearedTrickKey;
     setVisibleTrickStart({
-      roundNumber: session.match.roundNumber,
+      roundSeed: session.match.roundSeed,
       eventIndex: game.publicEvents.length
     });
-  }, [clearedTrickKey, game.publicEvents.length, session.match.roundNumber]);
+  }, [clearedTrickKey, game.publicEvents.length, session.match.roundSeed]);
 
   const visibleTrickEvents = selectVisibleTrickEvents(
     game.publicEvents,
     visibleTrickStart,
-    session.match.roundNumber,
+    session.match.roundSeed,
     !!clearedTrickKey
   );
   const highestPlay = game.state.highestSeat

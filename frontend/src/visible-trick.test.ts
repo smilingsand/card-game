@@ -23,14 +23,14 @@ const play = (actor: "south" | "west" | "north" | "east", sequence: number): Eve
 
 test("头家走完后的清墩不会把最后一手带入下一家或下一局", () => {
   const completedTrick = [play("south", 1)];
-  const start = { roundNumber: 1, eventIndex: 0 };
+  const start = { roundSeed: 1, eventIndex: 0 };
 
   expect(selectVisibleTrickEvents(completedTrick, start, 1, true)).toEqual([]);
 
   const nextLead = [...completedTrick, play("north", 2)];
   const visibleNextLead = selectVisibleTrickEvents(
     nextLead,
-    { roundNumber: 1, eventIndex: 1 },
+    { roundSeed: 1, eventIndex: 1 },
     1,
     false
   );
@@ -41,7 +41,7 @@ test("头家走完后的清墩不会把最后一手带入下一家或下一局",
   const nextRound = [play("west", 1)];
   const visibleNextRound = selectVisibleTrickEvents(
     nextRound,
-    { roundNumber: 1, eventIndex: 9 },
+    { roundSeed: 1, eventIndex: 9 },
     2,
     false
   );

@@ -161,8 +161,11 @@ export function useMultiplayerTableAdapter({
     if (!canSelect) clearSelection();
   }, [canSelect, clearSelection, game.eventSequence]);
   // Authority keeps the same game ID and physical card IDs for the whole match.
-  // A fresh deal must not inherit the player's visual ordering from the prior round.
-  useEffect(() => setDisplayOrder(undefined), [game.gameId, game.match?.roundNumber]);
+  // A fresh deal must not inherit the player's visual ordering or selection.
+  useEffect(() => {
+    setDisplayOrder(undefined);
+    clearSelection();
+  }, [clearSelection, game.gameId, game.match?.roundNumber]);
   const publicActions = useMemo(() => {
     const mapped = (completedTrickActions ?? game.publicActions)?.map(publicAction) ?? [];
     return Object.fromEntries(

@@ -453,4 +453,43 @@ describe("共享多人牌桌适配器", () => {
       expect(cards[0]).toHaveAccessibleName("选择♠K");
     });
   });
+
+  it("重开本局后显示新牌局的出牌，不残留上一副牌的选牌", async () => {
+    const props = {
+      seats,
+      handLayout: "stacked" as const,
+      actionPending: false,
+      notice: "",
+      onPlay: vi.fn(),
+      onPass: vi.fn()
+    };
+    const { container, rerender } = render(<MultiplayerTable game={game} {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "选择♠9" }));
+    rerender(
+      <MultiplayerTable
+        game={{
+          ...game,
+          gameId: "game-2",
+          eventSequence: 4,
+          hand: [...game.hand],
+          publicActions: [
+            {
+              actor: "west",
+              type: "play",
+              cards: [{ id: "three-club", deckIndex: 0, rank: "3", suit: "clubs" }],
+              wildcardAs: {}
+            }
+          ]
+        }}
+        {...props}
+      />
+    );
+    expect(container.querySelector(".seat.west .seat-actions")).not.toBeEmptyDOMElement();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "选择♠9" })).toHaveAttribute(
+        "aria-pressed",
+        "false"
+      )
+    );
+  });
 });

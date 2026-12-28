@@ -205,6 +205,31 @@ describe("App", () => {
     expect(screen.queryByLabelText("机器人决策诊断")).not.toBeInTheDocument();
   });
 
+  it.each(["重开本局", "重新开赛"])("%s后，各家出的牌照常显示在牌桌上", async (restartName) => {
+    // 先打完第一墩：清过桌之后再重开，局号不变，最容易沿用旧的显示位置。
+    let session = createTableSession(73);
+    do {
+      const action = chooseTableBotAction(session.game, "tactical-v1");
+      const result = action && applyTableSessionAction(session, action);
+      if (!result?.ok) throw new Error("expected a legal action");
+      session = result.session;
+    } while (session.game.state.highestSeat !== undefined);
+    const { container } = render(
+      <App initialMode="solo" storage={memoryStorage(serializeTableSession(session))} />
+    );
+    await screen.findByText("已继续上次未完成的对局。");
+
+    fireEvent.click(screen.getByRole("button", { name: restartName }));
+    fireEvent.click(screen.getByRole("button", { name: "提示" }));
+    fireEvent.click(screen.getByRole("button", { name: /^出牌/ }));
+
+    expect(container.querySelector(".south-actions")).not.toBeEmptyDOMElement();
+    await waitFor(
+      () => expect(container.querySelector(".seat.east .seat-actions")).not.toBeEmptyDOMElement(),
+      { timeout: 4000 }
+    );
+  });
+
   it("机器人等待出牌时不额外显示 thinking 提示", async () => {
     const initial = createTableSession(73);
     const opening = getLegalSingleActions(initial.game).find(

@@ -142,6 +142,41 @@ test("B2 重开本局保留等级，重新开赛清零；旧命令不能影响�
   expect(stale.status).toBe(409);
 }, 90_000);
 
+test("B10 重开本局后，全桌都看得到每一手新出的牌", async () => {
+  const table = await startTable({ humanSeats: ["south", "east"] });
+  const { south, east } = table.players;
+  const step = async () => {
+    const views = [await south.view(), await east.view()];
+    const actor = views.findIndex(
+      (view) => view.tributeAction || view.hintCardIds,
+    );
+    if (actor === -1) await table.tick();
+    else await [south, east][actor].actOnHint(views[actor]);
+  };
+  // 先打过至少一墩，再重开。
+  for (let count = 0; count < 12; count += 1) await step();
+  const before = await south.view();
+  const restarted = await south.post("restart-round", {
+    clientCommandId: "restart-round-visible",
+    expectedEventSequence: before.eventSequence,
+  });
+  expect(restarted.status).toBe(200);
+  expect((await south.view()).publicActions).toEqual([]);
+  const actors = new Set();
+  for (let count = 0; count < 12; count += 1) {
+    await step();
+    for (const view of [await south.view(), await east.view()]) {
+      if (!view.highestPlay) continue;
+      const shown = view.publicActions.find(
+        (action) => action.actor === view.highestPlay.actor,
+      );
+      expect(shown?.cards).toEqual(view.highestPlay.cards);
+      for (const action of view.publicActions) actors.add(action.actor);
+    }
+  }
+  expect([...actors].sort()).toEqual(["east", "north", "south", "west"]);
+}, 90_000);
+
 test("B5 打过 A：整场结束，全桌结果一致且不再发牌；房主重新开赛后从 2 开始", async () => {
   const table = await startTable({
     humanSeats: ["south", "east"],
