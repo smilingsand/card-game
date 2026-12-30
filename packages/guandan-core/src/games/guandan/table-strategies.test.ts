@@ -102,6 +102,20 @@ it("tactical-v1 不被意外改动：整局出牌与记录的指纹相同", asyn
     expect(await digest(transcript(seed, "tactical-v1"))).toBe(expected);
 }, 30_000);
 
+it.each([
+  [700900000, "f6f3d9c266295641"],
+  [700900001, "eb4de4c0d5f57986"],
+  [700900002, "27ef8f15073d5a24"],
+  [700900003, "0fb7122a49c67e66"],
+])(
+  "tactical-v2 不被意外改动：种子 %i 的整局出牌与记录的指纹相同",
+  async (seed, expected) => {
+    // 指纹由 a3507ba 的代码算出；有意改动 v2 时才更新。
+    expect(await digest(transcript(seed, "tactical-v2"))).toBe(expected);
+  },
+  30_000,
+);
+
 function finishRound(session: TableSession): TableSession {
   let current = session;
   while (!current.game.state.completed) {
