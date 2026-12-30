@@ -47,16 +47,6 @@ Desktop.ini
 .vscode/
 .idea/
 
-# Local agent state and development-process records
-.agents/
-.codex/
-.planning/
+# Local agent state
 .playwright-cli/
-AGENTS.md
-task_plan.md
-findings.md
-progress.md
-proj-info/
-
-# 说明文件
-docs/
+.claude/settings.local.json
