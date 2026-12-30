@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
-import { Miniflare } from "miniflare";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 
 const WORKER_SCRIPT = `
 export class RoomDurableObject {
@@ -51,11 +51,13 @@ export default {
 
 function createMiniflare(persistPath) {
   return new Miniflare({
-    compatibilityDate: "2026-07-23",
-    modules: true,
-    script: WORKER_SCRIPT,
-    durableObjects: { ROOM: "RoomDurableObject" },
-    durableObjectsPersist: persistPath,
+    ...convertV4MiniflareOptions({
+      compatibilityDate: "2026-07-23",
+      modules: true,
+      script: WORKER_SCRIPT,
+      durableObjects: { ROOM: "RoomDurableObject" },
+    }),
+    resourcePersistencePath: persistPath,
   });
 }
 

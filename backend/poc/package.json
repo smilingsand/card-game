@@ -7,6 +7,6 @@
     "measure": "node four-client-durable-object.poc.mjs"
   },
   "devDependencies": {
-    "miniflare": "^4.20260721.0"
+    "miniflare": "^5.20261217.1"
   }
 }

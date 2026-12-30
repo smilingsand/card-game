@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isRoundOver } from "@card-game/guandan-core";
-import { build } from "../../frontend/node_modules/esbuild/lib/main.js";
+import { build } from "esbuild";
 import { startMiniflare } from "./support/miniflare.mjs";
 
 const temporaryPaths = [];

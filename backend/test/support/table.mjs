@@ -8,7 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "../../../frontend/node_modules/esbuild/lib/main.js";
+import { build } from "esbuild";
 import { startMiniflare } from "./miniflare.mjs";
 
 export const SEATS = ["south", "east", "north", "west"];
