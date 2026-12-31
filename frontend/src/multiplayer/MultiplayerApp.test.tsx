@@ -94,7 +94,7 @@ describe("多人前端", () => {
     );
     render(<MultiplayerApp client={client} onExit={() => undefined} />);
     const select = screen.getByRole("combobox", { name: "机器人策略" });
-    expect(select).toHaveValue("tactical-v2");
+    expect(select).toHaveValue("tactical-v3");
     fireEvent.change(select, { target: { value: "tactical-v1" } });
     fireEvent.click(screen.getByRole("button", { name: "创建房间" }));
     await screen.findByLabelText("逻辑座位");
@@ -142,7 +142,7 @@ describe("多人前端", () => {
       expect(client.createRoom).toHaveBeenCalledWith({
         displayName: "曹操",
         seat: "south",
-        botStrategy: "tactical-v2"
+        botStrategy: "tactical-v3"
       })
     );
     const seats = screen.getByLabelText("逻辑座位");

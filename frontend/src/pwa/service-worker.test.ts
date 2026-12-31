@@ -83,6 +83,47 @@ describe("PWA 离线壳", () => {
     expect(updates).toHaveLength(1);
   });
 
+  /** 注册后返回“新 worker 接管页面”的模拟动作和已刷新次数。 */
+  async function registerWith(controller: object | undefined, duringRegister = false) {
+    const container = new EventTargetStub() as EventTargetStub & {
+      controller?: object;
+      register: () => Promise<EventTargetStub>;
+    };
+    container.controller = controller;
+    let reloads = 0;
+    const takeOver = () => {
+      container.controller = {};
+      container.dispatch("controllerchange");
+      return reloads;
+    };
+    container.register = async () => {
+      if (duringRegister) takeOver();
+      return new EventTargetStub();
+    };
+    await registerPwaServiceWorker({
+      serviceWorkerContainer: container,
+      onUpdateAvailable: () => undefined,
+      onControllerChange: () => (reloads += 1)
+    });
+    return takeOver;
+  }
+
+  test("首次安装接管页面时不刷新，之后更新接管时才刷新", async () => {
+    const takeOver = await registerWith(undefined);
+    expect(takeOver()).toBe(0);
+    expect(takeOver()).toBe(1);
+  });
+
+  test("注册还没返回就完成首次接管，也不影响之后的更新刷新", async () => {
+    const takeOver = await registerWith(undefined, true);
+    expect(takeOver()).toBe(1);
+  });
+
+  test("页面原本已由旧 worker 控制时，更新接管后刷新", async () => {
+    const takeOver = await registerWith({});
+    expect(takeOver()).toBe(1);
+  });
+
   test("没有 Service Worker API 的运行时不注册，保持 SSR-safe", async () => {
     await expect(
       registerPwaServiceWorker({ onUpdateAvailable: () => undefined })

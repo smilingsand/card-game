@@ -1,8 +1,9 @@
 /**
  * 参赛者解析：把策略打包成独立文件，对战开始后改动源码不影响结果。
- *   current          工作区里的策略（tactical-v2 是同义词）；tactical-v1 即冻结的 P8-06，不含 P14 对逢人配的修正
+ *   current          工作区里的 tactical-v2（同义词）；tactical-v1 即冻结的 P8-06，不含 P14 对逢人配的修正
  *   normal-vNext     更早的旧策略，很慢
  *   casual           随意玩家，粗略模拟业余打法，见 strategy-casual.ts
+ *   tactical-v3      游戏里的默认策略（ADR-0044），见 strategy-tactical-v3.ts
  *   P8-06 等冻结版本   见 FROZEN
  *   git:<提交或分支>   任意历史版本
  *   dir:<仓库目录>     另一个工作区（如 git worktree）里的策略
@@ -67,13 +68,13 @@ async function bundleRevision(revision: string): Promise<string> {
 
 export async function resolveContestant(text: string, outDir: string): Promise<Contestant> {
   if (text === "normal-vNext") return { name: text };
-  if (text === "casual")
+  if (text === "casual" || text === "tactical-v3")
     return {
       name: text,
       module: await bundle(
-        resolve(import.meta.dirname, "strategy-casual.ts"),
+        resolve(import.meta.dirname, `strategy-${text}.ts`),
         outDir,
-        `strategy-casual-${process.pid}.mjs`
+        `strategy-${text}-${process.pid}.mjs`
       )
     };
   if (text === "tactical-v1") return { name: text, module: await bundleRevision(FROZEN["P8-06"]) };

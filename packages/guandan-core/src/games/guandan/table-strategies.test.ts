@@ -15,19 +15,24 @@ import {
 import {
   DEFAULT_TABLE_STRATEGY,
   isTableStrategyId,
+  replayTableStrategy,
   TABLE_STRATEGY_IDS,
   type TableStrategyId,
 } from "./table-strategies";
 import { describeAction, scenarioGame } from "./tactical/scenario-testkit";
 
-it("默认用最新的 tactical-v2，也可以选原来的 tactical-v1", () => {
-  expect(DEFAULT_TABLE_STRATEGY).toBe("tactical-v2");
-  expect(TABLE_STRATEGY_IDS).toEqual(["tactical-v2", "tactical-v1"]);
+it("默认用最新的 tactical-v3，也可以选 tactical-v2 和 tactical-v1", () => {
+  expect(DEFAULT_TABLE_STRATEGY).toBe("tactical-v3");
+  expect(TABLE_STRATEGY_IDS).toEqual([
+    "tactical-v3",
+    "tactical-v2",
+    "tactical-v1",
+  ]);
   expect(isTableStrategyId("tactical-v1")).toBe(true);
   for (const value of ["normal-vNext", "", undefined, 1])
     expect(isTableStrategyId(value)).toBe(false);
   const game = createTableGame(700900000);
-  expect(chooseTableStrategicDecision(game)?.reasons).toEqual(["tactical-v2"]);
+  expect(chooseTableStrategicDecision(game)?.reasons).toEqual(["tactical-v3"]);
   for (const id of TABLE_STRATEGY_IDS) {
     expect(chooseTableStrategicDecision(game, id)?.reasons).toEqual([id]);
     expect(chooseTableHintAction(game, id)).toEqual(
@@ -36,7 +41,13 @@ it("默认用最新的 tactical-v2，也可以选原来的 tactical-v1", () => {
   }
 });
 
-it("两种策略都把 ♣7653 加逢人配当同花顺出，不当普通顺子", () => {
+it("重放旧记录：没记策略名的按 v1，认得的照用，已撤下的策略用默认值", () => {
+  expect(replayTableStrategy(undefined)).toBe("tactical-v1");
+  for (const id of TABLE_STRATEGY_IDS) expect(replayTableStrategy(id)).toBe(id);
+  expect(replayTableStrategy("tactical-v9")).toBe(DEFAULT_TABLE_STRATEGY);
+});
+
+it("各策略都把 ♣7653 加逢人配当同花顺出，不当普通顺子", () => {
   const game = scenarioGame({
     level: "J",
     self: "west",
@@ -116,6 +127,20 @@ it.each([
   30_000,
 );
 
+it.each([
+  [700900000, "f6f3d9c266295641"],
+  [700900001, "975b5dc4adae0bb5"],
+  [700900002, "d1c98f5cfa876646"],
+  [700900003, "087a1c86ebf4f8ee"],
+])(
+  "tactical-v3 不被意外改动：种子 %i 的整局出牌与记录的指纹相同",
+  async (seed, expected) => {
+    // 指纹由接入时（P19-11）的代码算出；有意改动 v3 时才更新。
+    expect(await digest(transcript(seed, "tactical-v3"))).toBe(expected);
+  },
+  60_000,
+);
+
 function finishRound(session: TableSession): TableSession {
   let current = session;
   while (!current.game.state.completed) {
@@ -127,16 +152,19 @@ function finishRound(session: TableSession): TableSession {
   return current;
 }
 
-it("机器人还贡按所选策略：v1 还最小的，v2 会挑别的牌", () => {
+it("机器人还贡按所选策略：v1 还最小的，v2 会挑别的牌，v3 与 v2 相同", () => {
   let returns = 0;
   let different = 0;
   for (let seed = 1; seed <= 12; seed += 1) {
     const finished = finishRound(createTableSession(seed));
-    const [v1, v2] = (["tactical-v1", "tactical-v2"] as const).map(
+    const [v1, v2, v3] = (
+      ["tactical-v1", "tactical-v2", "tactical-v3"] as const
+    ).map(
       (strategy) =>
         // 四家都由机器人进贡、还贡。
         prepareNextTableSession(finished, [], strategy).match,
     );
+    expect(v3.submittedReturns).toEqual(v2.submittedReturns);
     expect(v2.submittedTributes).toEqual(v1.submittedTributes);
     returns += v1.submittedReturns.length;
     v1.submittedReturns.forEach((item, index) => {

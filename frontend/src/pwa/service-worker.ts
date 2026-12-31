@@ -31,6 +31,13 @@ export async function registerPwaServiceWorker({
   readonly onControllerChange?: () => void;
 }): Promise<void> {
   if (!serviceWorkerContainer) return;
+  // 首次安装后的接管没有换版本，不必刷新；只有原来的 worker 被新版取代时才通知。
+  // 要在注册之前监听，否则可能漏掉首次接管，把之后的更新误当成首次。
+  let controlled = Boolean(serviceWorkerContainer.controller);
+  serviceWorkerContainer.addEventListener?.("controllerchange", () => {
+    if (controlled) onControllerChange?.();
+    controlled = true;
+  });
   const registration = await serviceWorkerContainer.register("/service-worker.js", {
     updateViaCache: "none"
   });
@@ -48,6 +55,5 @@ export async function registerPwaServiceWorker({
       if (installing.state === "installed") announceUpdate();
     });
   });
-  serviceWorkerContainer.addEventListener?.("controllerchange", () => onControllerChange?.());
   announceUpdate();
 }

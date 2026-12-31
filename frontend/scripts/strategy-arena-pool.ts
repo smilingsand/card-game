@@ -5,30 +5,13 @@ import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "./strategy-arena-contestants";
+export { readOptions } from "./strategy-options";
 import type { ArenaJob, ArenaJobResult } from "./strategy-arena-worker";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_OUTPUT = resolve(here, "../../temp/strategy-arena");
 /** 留两个线程给系统，避免把电脑占满。 */
 export const DEFAULT_JOBS = Math.max(1, availableParallelism() - 2);
-
-export function readOptions(argv: readonly string[]) {
-  const options = Object.fromEntries(
-    argv.flatMap((part) => {
-      const match = /^--([^=]+)=(.*)$/.exec(part);
-      return match ? [[match[1], match[2]] as const] : [];
-    })
-  );
-  return {
-    text: (name: string, fallback: string) => options[name] ?? fallback,
-    integer(name: string, fallback: number, minimum: number) {
-      const value = Number(options[name] ?? fallback);
-      if (!Number.isInteger(value) || value < minimum)
-        throw new Error(`--${name} 必须是不小于 ${minimum} 的整数`);
-      return value;
-    }
-  };
-}
 
 export interface ArenaPool {
   run(jobs: readonly Omit<ArenaJob, "id">[]): Promise<readonly ArenaJobResult[]>;

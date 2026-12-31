@@ -186,9 +186,9 @@ describe("App", () => {
     );
     await screen.findByText("已继续上次未完成的对局。");
     const select = screen.getByRole("combobox", { name: "机器人策略" });
-    expect(select).toHaveValue("tactical-v2");
-    expect(within(select).getAllByRole("option")).toHaveLength(2);
-    for (const strategy of ["tactical-v2", "tactical-v1"] as const) {
+    expect(select).toHaveValue("tactical-v3");
+    expect(within(select).getAllByRole("option")).toHaveLength(3);
+    for (const strategy of ["tactical-v3", "tactical-v2", "tactical-v1"] as const) {
       fireEvent.change(select, { target: { value: strategy } });
       fireEvent.click(screen.getByRole("button", { name: "提示" }));
       expect(container.querySelectorAll('.human-seat button[aria-pressed="true"]')).toHaveLength(
@@ -199,7 +199,7 @@ describe("App", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "退出" }));
     fireEvent.click(screen.getByRole("button", { name: "单人掼蛋游戏" }));
-    expect(screen.getByRole("combobox", { name: "机器人策略" })).toHaveValue("tactical-v2");
+    expect(screen.getByRole("combobox", { name: "机器人策略" })).toHaveValue("tactical-v3");
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("机器人决策耗时")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("机器人决策诊断")).not.toBeInTheDocument();

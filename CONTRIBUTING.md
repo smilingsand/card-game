@@ -4,7 +4,7 @@
 
 Thanks for your interest in improving the project.
 
-The rules engine, game table and multiplayer mode are complete, and the bot strategy `tactical-v2` now has one consistent way of evaluating plays. Two kinds of contributions are most welcome: **hands where the bot's play felt wrong to a person**, and **strategy improvements that address a known limit**.
+The rules engine, game table and multiplayer mode are complete, and the bot strategy `tactical-v3` now has one consistent way of evaluating plays. Two kinds of contributions are most welcome: **hands where the bot's play felt wrong to a person**, and **strategy improvements that address a known limit**.
 
 The strategic target is deliberately practical:
 
@@ -28,19 +28,20 @@ A perfect or tournament-level solver is not required.
 
 The code is in `packages/guandan-core/src/games/guandan/tactical/`:
 
-| File                         | Purpose                                                                                  |
-| ---------------------------- | ---------------------------------------------------------------------------------------- |
-| `hand-planner.ts`            | Groups the hand into the cheapest set of plays, including wildcards and straight flushes |
-| `public-memory.ts`           | Estimates who can beat a play, from unseen cards and remaining-card counts               |
-| `candidates.ts`              | Generates reasonable plays directly from the hand, without listing every legal action    |
-| `evaluation.ts`              | Compares the position after each play                                                    |
-| `inference*.ts`, `worlds.ts` | Infer hands and sample possible deals                                                    |
-| `search.ts`, `value-*.ts`    | Compare outcomes of each play with a trained value network                               |
-| `endgame*.ts`                | Endgame solving                                                                          |
-| `tribute-return.ts`          | Chooses the tribute card to return                                                       |
-| `parameters.ts`              | All strength parameters                                                                  |
-| `tactical-bot.ts`            | Entry point: picks the best play and validates it through the rules engine               |
-| `tactical-cases.ts`          | Fixed hand cases                                                                         |
+| File                             | Purpose                                                                                  |
+| -------------------------------- | ---------------------------------------------------------------------------------------- |
+| `hand-planner.ts`                | Groups the hand into the cheapest set of plays, including wildcards and straight flushes |
+| `public-memory.ts`               | Estimates who can beat a play, from unseen cards and remaining-card counts               |
+| `candidates.ts`                  | Generates reasonable plays directly from the hand, without listing every legal action    |
+| `evaluation.ts`                  | Compares the position after each play                                                    |
+| `inference*.ts`, `worlds.ts`     | Infer hands and sample possible deals                                                    |
+| `search.ts`, `value-*.ts`        | Compare outcomes of each play with a trained value network                               |
+| `endgame*.ts`                    | Endgame solving                                                                          |
+| `second-look.ts`, `rollout-*.ts` | `tactical-v3`: rechecks v2 by simulation where it tends to go wrong                      |
+| `tribute-return.ts`              | Chooses the tribute card to return                                                       |
+| `parameters.ts`                  | All strength parameters                                                                  |
+| `tactical-bot.ts`                | Entry point: picks the best play and validates it through the rules engine               |
+| `tactical-cases.ts`              | Fixed hand cases                                                                         |
 
 Score of a play = −(cost still needed to empty the remaining hand) + Σ(probability that a seat wins the trick × value of that seat taking the lead). Blocking, partnership, bombs and finishing all come out of this formula. `tactical-v1` simply takes the best score; `tactical-v2` takes the top eight plus passing and compares them by looking ahead.
 

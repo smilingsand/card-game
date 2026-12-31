@@ -24,6 +24,7 @@ import {
   submitTribute,
   type Seat,
   type TableSession,
+  replayTableStrategy,
   type TableStrategyId,
   type TurnAction,
 } from "@card-game/guandan-core";
@@ -64,9 +65,6 @@ interface CommandRow extends Record<string, SqlStorageValue> {
   readonly commandId: string;
   readonly response: string;
 }
-
-/** 记录策略名之前的房间，机器人还贡一律还最小的牌，即 tactical-v1 的办法。 */
-const LEGACY_TRIBUTE_STRATEGY: TableStrategyId = "tactical-v1";
 
 /**
  * 机器人的还贡在重放时重新算出，所以可能引发还贡的事件都要记下当时的策略，
@@ -529,7 +527,7 @@ export class AuthorityGameDurableObject {
           session,
           roundSeed,
           stored.humanSeats ?? stored.humanSeat ?? legacyHumanSeat,
-          stored.strategy ?? LEGACY_TRIBUTE_STRATEGY,
+          replayTableStrategy(stored.strategy),
         );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");
@@ -542,14 +540,14 @@ export class AuthorityGameDurableObject {
                 stored.seat ?? legacyHumanSeat,
                 stored.cardId,
                 stored.humanSeats,
-                stored.strategy ?? LEGACY_TRIBUTE_STRATEGY,
+                replayTableStrategy(stored.strategy),
               )
             : submitReturn(
                 session,
                 stored.seat ?? legacyHumanSeat,
                 stored.cardId,
                 stored.humanSeats,
-                stored.strategy ?? LEGACY_TRIBUTE_STRATEGY,
+                replayTableStrategy(stored.strategy),
               );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");
@@ -563,7 +561,7 @@ export class AuthorityGameDurableObject {
           session,
           roundSeed,
           stored.humanSeats ?? stored.humanSeat ?? legacyHumanSeat,
-          stored.strategy ?? LEGACY_TRIBUTE_STRATEGY,
+          replayTableStrategy(stored.strategy),
         );
         if (session.stream.events.length - 1 !== row.sequence)
           throw new Error("stored_event_invalid");

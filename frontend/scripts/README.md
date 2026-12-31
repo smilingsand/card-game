@@ -16,6 +16,7 @@ npm --prefix frontend run guandan:arena -- --a=current --b=P8-06 --start=5000000
   - `P8-06`（P9 之前的线上版，主基准）、`P8-02`、`P8-01`：冻结的历史版本。
   - `git:<提交或分支>`：任意历史版本；`dir:<仓库目录>`：另一个工作区。
   - `normal-vNext`：更早的旧策略，很慢，只用少量副数。
+  - `tactical-v3`：游戏里的默认策略，v2 选牌后再复核（ADR-0044）。
   - `casual`：随意玩家，粗略模拟业余打法，不能当作真人水平。
 - 开赛时先把策略打包成独立文件，之后改源码不影响正在进行的对战。
 - 比较两组参数：`--a-parameters=文件 --b-parameters=文件`，内容为 `{"parameters": {…}}`，只写要改的项，路径相对 `frontend/`。
@@ -116,6 +117,19 @@ npx vite-node --script scripts/world-check.ts --in=<留出牌谱> --drafts=120,1
 - 改了证据或加权的输入项数后，工作区里的机器人在重训完成前不能用；这期间的牌谱要用改动前的代码副本生成。
 - 新证据要在 `vnext` 与 `casual` 的留出牌谱上分别检验：只在自己的打法上变好，多半是贴合了自己的分牌习惯。
 
+## 自对弈评测和找失误（P19）
+
+```bash
+cd frontend
+npx vite-node --script scripts/strategy-eval.ts -- --a=all,endgame --start=71030000 --deals=600
+npx vite-node --script scripts/mistake-show.ts -- --at=70000232:60,70000176:47
+```
+
+- `strategy-eval.ts`：同牌换座自对弈，报告胜率、每局净升级、双上率和 95% 区间，以及与 v2 不同的选择占多少。几个 v3 变体共用 v2 的计算，改动少时比擂台快得多；600 副、5 个版本约 4 分钟。版本可以是 `v2`、`v1`、`all`（即 `tactical-v3`），或用 `+` 连接的修正名，后面可加设置，如 `endgame:margin=0.2:worlds=48`。
+- `mistake-show.ts`：把“种子:第几手”的牌局摆出来，列出 v2 和 v3 的选择。
+- 找失误的步骤：`mistake-games.ts` 生成 v2 自对弈牌谱 → `mistake-review.ts` 重发隐藏牌找出疑似选错的局面（`--finish=v2` 复核）。`mistake-rows.ts` 展开成表格供统计，`mistake-probe.ts` 看模拟能否认出这些失误。后两者的离线数字偏乐观，结论以对战为准。
+- 改动只在头游产生之后起作用时，同牌胜率必为 50%，要看每局净升级。
+
 ## 旧策略
 
-`normal-vNext` 只用于离线对照，以及所选策略意外给不出合法动作时的兜底；产品里只能在 `tactical-v2` 和 `tactical-v1` 之间切换。线上版需要退回时，在 Vercel 重新发布之前的部署。
+`normal-vNext` 只用于离线对照，以及所选策略意外给不出合法动作时的兜底；产品里只能在 `tactical-v3`、`tactical-v2` 和 `tactical-v1` 之间切换。线上版需要退回时，在 Vercel 重新发布之前的部署。

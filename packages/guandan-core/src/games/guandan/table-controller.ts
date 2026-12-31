@@ -20,7 +20,6 @@ import {
   TABLE_STRATEGIES,
   type TableStrategyId,
 } from "./table-strategies";
-import { chooseTacticalBotAction } from "./tactical/tactical-bot";
 import {
   applyAction,
   validateAction,
@@ -233,13 +232,10 @@ export function inspectTableNormalVNext(
 /** 策略自行生成候选，因此不必先做耗时的全量合法动作枚举。 */
 function chooseTacticalDecision(game: TableGame, strategy: TableStrategyId) {
   try {
-    const decision = chooseTacticalBotAction(
-      {
-        ...createTableBotView(game, []),
-        highest: game.state.highest,
-      },
-      TABLE_STRATEGIES[strategy].parameters,
-    );
+    const decision = TABLE_STRATEGIES[strategy].choose({
+      ...createTableBotView(game, []),
+      highest: game.state.highest,
+    });
     return decision && validateAction(game.state, decision.action).ok
       ? { ...decision, reasons: [strategy] as readonly string[] }
       : undefined;

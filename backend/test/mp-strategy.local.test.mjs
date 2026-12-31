@@ -13,7 +13,7 @@ test("S1 默认用最新策略；只有房主能换，全桌都看得到", async
   const { south, east } = table.players;
   const strategyOf = async (player) =>
     (await player.get("view")).body.room.botStrategy;
-  expect(await strategyOf(south)).toBe("tactical-v2");
+  expect(await strategyOf(south)).toBe("tactical-v3");
 
   const denied = await east.post("bot-strategy", {
     botStrategy: "tactical-v1",
@@ -26,7 +26,7 @@ test("S1 默认用最新策略；只有房主能换，全桌都看得到", async
     status: 422,
     body: { error: "invalid_strategy" },
   });
-  expect(await strategyOf(east)).toBe("tactical-v2");
+  expect(await strategyOf(east)).toBe("tactical-v3");
 
   const changed = await south.post("bot-strategy", {
     botStrategy: "tactical-v1",
@@ -40,14 +40,14 @@ test("S1 默认用最新策略；只有房主能换，全桌都看得到", async
 
 test("S2 对局中换策略：提示和机器人改用新策略，牌局不中断，重启后仍有效", async () => {
   const hints = {};
-  for (const botStrategy of ["tactical-v1", "tactical-v2"]) {
+  for (const botStrategy of ["tactical-v1", "tactical-v2", "tactical-v3"]) {
     const table = await startTable({
       humanSeats: ["south"],
       seed: SEED,
       leader: "south",
     });
     const { south } = table.players;
-    expect((await south.view()).botStrategy).toBe("tactical-v2");
+    expect((await south.view()).botStrategy).toBe("tactical-v3");
     expect((await south.post("bot-strategy", { botStrategy })).status).toBe(
       200,
     );
@@ -80,6 +80,7 @@ test("S3 机器人还贡后再换策略并重启：重放得到同一副手牌",
   for (const [used, later] of [
     ["tactical-v1", "tactical-v2"],
     ["tactical-v2", "tactical-v1"],
+    ["tactical-v3", "tactical-v1"],
   ]) {
     // 南家进贡，北、西两家机器人还贡或收贡。
     const table = await startTable({
@@ -106,6 +107,7 @@ test("S3 机器人还贡后再换策略并重启：重放得到同一副手牌",
     expect(after.match).toEqual(before.match);
     await cleanUp();
   }
-  // 两种策略还的牌不同，上面的重放检查才有意义。
+  expect(returned["tactical-v3"]).toEqual(returned["tactical-v2"]);
+  // v1 与 v2 还的牌不同，上面的重放检查才有意义。
   expect(returned["tactical-v1"]).not.toEqual(returned["tactical-v2"]);
 }, 60_000);

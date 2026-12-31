@@ -48,14 +48,15 @@ The rules live in [`packages/guandan-core/src/games/guandan/`](packages/guandan-
 
 A drop-down at the top left of the table selects the bot strategy. The Hint button follows the same choice:
 
-- **`tactical-v2`** (default, latest): takes the best few plays from `tactical-v1`, infers what each player may hold, looks ahead, and solves endgames more precisely. When returning a tribute card it picks the one that hurts its hand least.
+- **`tactical-v3`** (default, latest): picks as `tactical-v2` does, then plays out a few close alternatives by simulation in the situations where v2 most often goes wrong: after someone has finished, endgames, bomb timing and following. It differs from v2 in about 2% of plays.
+- **`tactical-v2`**: takes the best few plays from `tactical-v1`, infers what each player may hold, looks ahead, and solves endgames more precisely. When returning a tribute card it picks the one that hurts its hand least.
 - **`tactical-v1`**: the original strategy, using only the four steps below.
 
 In single-player games you can switch at any time, effective from the next play. A multiplayer table shares one strategy, chosen by the host. The older `normal-vNext` is kept only as an offline baseline and as a safety fallback.
 
 The bot uses only what a real player can see: its own hand, cards already played, remaining-card counts, and the current trick. It does **not** inspect hidden cards in other players' hands.
 
-Both strategies share these four basic steps:
+All strategies share these four basic steps:
 
 1. **Group the hand** into the cheapest set of plays;
 2. **Track public cards** to estimate who can beat a given play;
@@ -64,16 +65,17 @@ Both strategies share these four basic steps:
 
 | Check                                                                     | Result                                                                                                                   |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `tactical-v3` against `tactical-v2`, 8,000 games, seats swapped           | Finished first in 50.9% of games (95% CI 50.5%–51.3%); won 57.5% of 600 full matches (54.1%–60.9%)                       |
 | `tactical-v2` against `tactical-v1`, 4,000 games, seats swapped           | Finished first in 62.1% of games (95% CI 60.9%–63.2%)                                                                    |
 | `tactical-v1` against the old strategy, 416 games, seats swapped per deal | Finished first in 96.2% of games (95% CI 94.3%–98.0%)                                                                    |
-| Decision time on a development laptop                                     | `tactical-v2`: 95% within 25 ms, slowest 129 ms                                                                          |
+| Decision time on a development laptop                                     | `tactical-v2`: 95% within 25 ms, slowest 129 ms; `tactical-v3`: 95% within 38 ms, slowest 227 ms                         |
 | Independent referee, 1,280 rounds and 45,631 plays                        | No card was ever played that was not in the hand; shuffling the other players' hidden cards never changed a bot's choice |
 
 This shows the bot is clearly stronger than the old one and does not cheat. It does **not** show that it matches a skilled human; there are no statistics against human players yet.
 
 Known limits:
 
-- `tactical-v2` learned from games between bots, so its reading of hands may be less accurate against people;
+- `tactical-v2` and `tactical-v3` learned from games between bots, so their reading of hands may be less accurate against people;
 - it does not remember who holds the cards shown during tribute;
 - it does not change its goals at key levels such as K and A;
 - it runs in the browser, is slower on phones, and has not been timed on a real one.
@@ -83,7 +85,7 @@ Known limits:
 Hand grouping, hand reading, blocking, partnership, bomb timing, endgames and tribute returns are now handled by general methods, so the bot no longer needs a patch per hand. The most useful contributions today are:
 
 - **Hands reviewed by people**: a play that felt wrong while you were playing, with the hand, the table, and what you would have done. No code needed;
-- **Games against people**: check whether `tactical-v2` is as strong, and reads hands as well, against humans;
+- **Games against people**: check whether `tactical-v3` is as strong, and reads hands as well, against humans;
 - **Key levels**: when to play safe or take risks at K and A;
 - **Phone speed**: timings on real devices, and moving the computation to a background thread.
 
